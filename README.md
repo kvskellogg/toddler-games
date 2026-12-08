@@ -7,8 +7,11 @@ The phone camera watches the players, and the phone screen is shown on the TV.
 
 ## How to play
 - **Jump** → your bunny hops too, and the jump counter goes up (the voice counts out loud).
-- **Grab the carrots** that pop up around you (with your hands, or your head when you jump)
-  → the carrot flies to the bunny, it munches it, and the carrot counter goes up.
+- **Jump treats** float just above your head (with little bouncing arrows) and follow you around:
+  **jump** to get them. Your character also jumps way up (about half the screen; adjustable in ⚙)
+  and catches anything it flies through.
+- **Hand treats** pop up out to the sides: **reach** and grab them.
+  → the treat flies to your character, it eats it, and the treat counter goes up.
 - Fireworks every 10 jumps and every 5 carrots.
 - Up to 3 players, each with their own character that follows them.
 

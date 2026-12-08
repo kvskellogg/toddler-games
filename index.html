@@ -81,6 +81,7 @@
 <div id="book"></div>
 <div id="panel">
   <label>Character <select id="char" style="font:inherit;font-size:14px;padding:6px 8px;border-radius:8px;border:0"></select></label>
+  <label>Character jump height <input id="jh" type="range" min="0.2" max="0.7" step="0.05" value="0.5"></label>
   <label>Jump sensitivity <input id="jsens" type="range" min="0.06" max="0.3" step="0.02" value="0.14"></label>
   <label>Treats at once <input id="ncar" type="range" min="1" max="5" step="1" value="3"></label>
   <label>Voice <input id="voice" type="checkbox" checked></label>
@@ -118,9 +119,9 @@ const pick = a => a[Math.floor(Math.random()*a.length)];
 
 // ---------- settings (saved on this phone only) ----------
 const S = { jsens:0.14, ncar:3, voice:true, mirror:true, dbg:false, dim:0.55, name:"",
-            char:"bunny", coach:false, gkey:"", gvoice:"Aoede", gmodel:DEFAULT_MODEL, gsee:false, gint:false, caps:true };
+            char:"bunny", jh:0.5, coach:false, gkey:"", gvoice:"Aoede", gmodel:DEFAULT_MODEL, gsee:false, gint:false, caps:true };
 try { Object.assign(S, JSON.parse(localStorage.getItem("bunnySettings")||"{}")); } catch(e){}
-$("#jsens").value=S.jsens; $("#ncar").value=S.ncar; $("#dim").value=S.dim; $("#name").value=S.name;
+$("#jsens").value=S.jsens; $("#jh").value=S.jh; $("#ncar").value=S.ncar; $("#dim").value=S.dim; $("#name").value=S.name;
 $("#voice").checked=S.voice; $("#mirror").checked=S.mirror; $("#dots").checked=S.dbg;
 $("#gvoice").innerHTML = VOICES.map(v => `<option>${v}</option>`).join("");
 if (!CHARACTERS[S.char]) S.char = "bunny";
@@ -138,7 +139,7 @@ $("#gem").addEventListener("input", () => {
 });
 function save(){ try { localStorage.setItem("bunnySettings", JSON.stringify(S)); } catch(e){} }
 $("#panel").addEventListener("input", () => {
-  S.jsens=+$("#jsens").value; S.ncar=+$("#ncar").value; S.dim=+$("#dim").value;
+  S.jsens=+$("#jsens").value; S.jh=+$("#jh").value; S.ncar=+$("#ncar").value; S.dim=+$("#dim").value;
   S.voice=$("#voice").checked; S.mirror=$("#mirror").checked; S.dbg=$("#dots").checked;
   S.gsee=$("#gsee").checked; S.gint=$("#gint").checked; S.caps=$("#caps").checked;
   S.gmodel=$("#gmodel").value.trim()||DEFAULT_MODEL; save();
@@ -453,7 +454,9 @@ function readBody(b, lm, dt){
 function bunnyJump(b){
   b.jumps++; b.pulse = 1; lastAction = performance.now(); jumpsNow++;
   if (b.i===0) coach.jump(b.jumps); else coach.note(`Player ${b.i+1} also jumped (their total: ${b.jumps}).`);
-  b.vy = -Math.max(b.vy*-1, 900*sc()) ;  // jump (again, even mid-air)
+  // a big jump, up to about half the screen (setting), even again mid-air
+  b.vy = -Math.max(-b.vy, Math.sqrt(2 * 2600*sc() * S.jh*H));
+  b.jumpAt = performance.now();
   b.squash = -0.25;
   boing();
   floaters.push({ x:b.x, y:groundY()-225*sc(), t:0, text:String(b.jumps) });
@@ -463,36 +466,74 @@ function bunnyJump(b){
 }
 
 // ---------- carrots ----------
+// Where each player's head is on screen, and their size (shoulders to hips).
+function headsOf(bodies, v){
+  return bodies.map((body, bi) => {
+    const lm = body.lm, nose = toScreen(lm[0], v);
+    const sh = toScreen(avg(lm[11],lm[12]), v), hip = toScreen(avg(lm[23],lm[24]), v);
+    const T = Math.max(60, Math.abs(hip.y - sh.y));
+    return { bi, x: nose.x, top: nose.y - Math.max(20, sh.y - nose.y)*0.9, sh, T };
+  });
+}
+
 function spawnCarrot(bodies, v, extra=false){
   const s = sc();
-  let x, y;
+  let x, y, jump = false, off = 0;
   if (bodies.length){
-    const lm = pick(bodies).lm;
-    const sh = toScreen(avg(lm[11],lm[12]), v), hip = toScreen(avg(lm[23],lm[24]), v);
-    const t = Math.max(60, Math.abs(hip.y - sh.y));
-    if (Math.random() < 0.5){   // up high: reach up or jump
-      x = sh.x + rnd(-1.3,1.3)*t; y = sh.y - rnd(0.35,1.0)*t;
-    } else {                    // out to the side: reach out
-      x = sh.x + (Math.random()<0.5?-1:1)*rnd(0.9,1.6)*t; y = sh.y + rnd(-0.4,0.5)*t;
+    const h = pick(headsOf(bodies, v)), T = h.T;
+    const jumpers = carrots.filter(c => c.jump && (c.state==="grow"||c.state==="idle")).length;
+    if (jumpers < 2 && Math.random() < 0.6){
+      // a jump treat: floating just above the head, so a jump gets it
+      off = rnd(0.35, 0.7); x = h.x + rnd(-0.25,0.25)*T; y = h.top - off*T;
+      jump = y > 60;
     }
-  } else { x = rnd(0.15,0.85)*W; y = rnd(0.25,0.6)*H; }
-  x = Math.max(60, Math.min(W-60, x)); y = Math.max(70, Math.min(groundY()-160*s, y));
-  carrots.push({ x, y, t:0, state:"grow", r:42*s, rot:rnd(-0.4,0.4), owner:null, fx:0, fy:0 });
+    if (!jump){
+      const side = Math.random()<0.5 ? -1 : 1;
+      if (Math.random() < 0.5){ x = h.sh.x + side*rnd(0.7,1.4)*T; y = h.sh.y - rnd(0.1,0.5)*T; }   // a little above the shoulder, to the side
+      else { x = h.sh.x + side*rnd(0.9,1.6)*T; y = h.sh.y + rnd(-0.3,0.5)*T; }                       // out to the side
+    }
+  } else { x = rnd(0.15,0.85)*W; y = rnd(0.3,0.6)*H; }
+  x = Math.max(60, Math.min(W-60, x)); y = Math.max(60, Math.min(groundY()-160*s, y));
+  carrots.push({ x, y, t:0, state:"grow", r:42*s, rot:rnd(-0.4,0.4), owner:null, fx:0, fy:0, jump, off });
   pop();
 }
 
-function updateCarrots(dt, hands){
+function catchIt(c, b){
+  c.state="fly"; c.t=0; c.owner=b; c.fx=c.x; c.fy=c.y; lastAction=performance.now();
+  chime(1046,3);
+  for (let k=0;k<14;k++) puff(c.x,c.y,rnd(-200,200),rnd(-200,200),0.7,rnd(2,5),pick(["#ffe27a","#fff","#ff9a3c"]),"star");
+}
+
+function updateCarrots(dt, hands, heads){
+  const s = sc(), now = performance.now();
   for (let i=carrots.length-1;i>=0;i--){
     const c = carrots[i]; c.t += dt;
+    // jump treats drift along to stay over the nearest head (but hold still while someone jumps)
+    if (c.jump && (c.state==="grow"||c.state==="idle") && heads.length){
+      const h = heads.reduce((a,b) => Math.abs(b.x-c.x) < Math.abs(a.x-c.x) ? b : a);
+      c.near = h;
+      if (!bunnies[h.bi].wasUp && now - (bunnies[h.bi].jumpAt||0) > 900){
+        c.x += (h.x - c.x)*Math.min(1, dt*1.2);
+        c.y += (Math.max(60, h.top - c.off*h.T) - c.y)*Math.min(1, dt*1.2);
+      }
+    }
     if (c.state==="grow" && c.t>0.5){ c.state="idle"; c.t=0; }
     else if (c.state==="idle"){
-      for (const h of hands){
-        if (Math.hypot(h.x-c.x, h.y-c.y) < c.r*1.5){
-          c.state="fly"; c.t=0; c.owner=bunnies[h.bi]; c.fx=c.x; c.fy=c.y; lastAction=performance.now();
-          chime(1046,3);
-          for (let k=0;k<14;k++) puff(c.x,c.y,rnd(-200,200),rnd(-200,200),0.7,rnd(2,5),pick(["#ffe27a","#fff","#ff9a3c"]),"star");
-          break;
-        }
+      // hands (and nose) grab the treats out to the side
+      if (!c.jump) for (const h of hands){
+        if (Math.hypot(h.x-c.x, h.y-c.y) < c.r*1.5){ catchIt(c, bunnies[h.bi]); break; }
+      }
+      // a jump gets the treat over your head: by the head touching it, or just by jumping under it
+      if (c.state==="idle" && c.jump) for (const h of heads){
+        const b = bunnies[h.bi], dx = Math.abs(h.x - c.x);
+        const touched = Math.hypot(h.x-c.x, h.top-c.y) < Math.max(c.r, h.T*0.3);
+        const jumpedUnder = now - (b.jumpAt||0) < 600 && dx < h.T*0.8 && c.y < h.top;
+        if (touched || jumpedUnder){ catchIt(c, b); break; }
+      }
+      // the character catches anything it flies through on a big jump
+      if (c.state==="idle") for (const b of bunnies){
+        if (b.alive<=0 || b.y > -30*s) continue;
+        if (Math.hypot(b.x - c.x, groundY()+b.y-80*s - c.y) < 80*s){ catchIt(c, b); break; }
       }
       if (c.state==="idle" && c.t>12){ c.state="fade"; c.t=0; }
     } else if (c.state==="fly"){
@@ -527,6 +568,15 @@ function drawCarrot(c){
   ctx.fillStyle=g; ctx.beginPath(); ctx.arc(0,0,c.r*1.5,0,7); ctx.fill();
   CH().drawItem(L, performance.now()/1000);
   ctx.restore();
+  if (c.jump && c.state==="idle"){   // bouncing arrows: jump up here!
+    const k = (performance.now()/1000*2) % 1;
+    ctx.save(); ctx.globalAlpha = a*0.8; ctx.strokeStyle="#fff"; ctx.lineWidth=4; ctx.lineCap="round"; ctx.lineJoin="round";
+    for (let j=0;j<2;j++){
+      const yy = c.y + c.r*1.5 + 14 + j*16 - k*10, w = c.r*0.45;
+      ctx.beginPath(); ctx.moveTo(c.x-w, yy+w*0.6); ctx.lineTo(c.x, yy); ctx.lineTo(c.x+w, yy+w*0.6); ctx.stroke();
+    }
+    ctx.restore();
+  }
 }
 
 function drawBunny(b, t){
@@ -646,6 +696,7 @@ function coachTick(){
   if (body){
     const sh = toScreen(avg(body.lm[11],body.lm[12]), v), hip = toScreen(avg(body.lm[23],body.lm[24]), v);
     for (const c of carrots){ if (c.state!=="idle") continue;
+      if (c.jump){ desc.push("floating right above their head (jump to get it!)"); continue; }
       const side = Math.abs(c.x-sh.x) < (hip.y-sh.y)*0.5 ? "" : ((c.x<sh.x) === S.mirror ? " on their left side" : " on their right side");
       const high = c.y < sh.y - (hip.y-sh.y)*0.3 ? "up high above their head" : "at arm height";
       desc.push(high + side);
@@ -686,7 +737,7 @@ function loop(now){
   spawnT -= dt;
   const live = carrots.filter(c => c.state==="grow"||c.state==="idle").length;
   if (!story.active && spawnT<=0 && live < S.ncar){ spawnCarrot(bodies, v); spawnT = rnd(1.2,2.4); }
-  updateCarrots(dt, hands);
+  updateCarrots(dt, hands, headsOf(bodies, v));
 
   // story mode: did anyone reach up high or bend down low?
   let reach = false, squat = false;
