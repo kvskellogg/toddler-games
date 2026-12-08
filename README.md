@@ -26,6 +26,16 @@ Counts stay the same when you switch.
 | Monkey | bananas |
 | Frog | flies |
 
+## Story mode 📖
+Short, active stories where your child acts along: the story pauses until they jump, reach up,
+bend down or catch, then carries on (with gentle reminders, and it moves on if they wander off).
+- Little Krishna and the butter pot · Baby Hanuman and the sun · Little Ganesha and the modaks
+- plus short ones for the bunny, elephant, monkey and frog
+
+Start one by asking the coach ("Tell me a Krishna story!") or with **📖 Tell a story** in ⚙.
+With the coach on, Gemini tells each part in its own words; otherwise the phone reads it out.
+Stories are in `story.js` and easy to add to.
+
 All characters are drawn in code (`characters.js`); add one by writing a `draw` and a `drawItem` function.
 - Type the player's name on the start screen and the bunny greets them by name
   (saved on the phone only, never in this code).

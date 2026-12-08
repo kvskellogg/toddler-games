@@ -41,6 +41,13 @@
   #chip.error{background:#a0213bcc}
   #cap{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);max-width:80vw;padding:8px 18px;border-radius:14px;background:#0b1030cc;font-size:clamp(16px,2.4vw,26px);text-align:center;display:none;z-index:4}
   #cap.kid{color:#ffcf8a}
+  #act{position:fixed;left:50%;top:clamp(84px,14vh,130px);transform:translateX(-50%);padding:10px 26px;border-radius:999px;background:#ffcf3a;color:#0b1030;
+       font-weight:900;font-size:clamp(24px,4.5vw,48px);display:none;z-index:4;white-space:nowrap;box-shadow:0 6px 0 #b8860b;animation:bob 1.2s ease-in-out infinite}
+  #act small{font-size:.55em;font-weight:800;opacity:.75;margin-left:.4em}
+  #book{position:fixed;left:14px;bottom:60px;padding:6px 14px;border-radius:999px;background:#0b1030cc;font-size:14px;display:none;z-index:4;max-width:45vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  @keyframes bob{50%{transform:translateX(-50%) scale(1.06)}}
+  @media (prefers-reduced-motion:reduce){#act{animation:none}}
+  .pbtn{padding:10px;background:#ffcf3a;color:#0b1030;font-size:15px;font-weight:700}
 </style>
 </head>
 <body>
@@ -49,7 +56,7 @@
 
 <div id="start">
   <h1>🐰 Bunny Hop</h1>
-  <p>Stand back so the camera sees you from head to toe.<br><b>Jump</b> and your character jumps too! <b>Grab the treats</b> with your hands and your character eats them. With the voice coach on, just ask: <i>"Can you make me an elephant?"</i></p>
+  <p>Stand back so the camera sees you from head to toe.<br><b>Jump</b> and your character jumps too! <b>Grab the treats</b> with your hands and your character eats them. With the voice coach on, just ask: <i>"Can you make me an elephant?"</i> or <i>"Tell me a Krishna story!"</i></p>
   <div class="row"><label for="char2">Character</label><select id="char2" style="font:inherit;font-size:17px;padding:8px 12px;border-radius:999px;border:0"></select></div>
   <div class="row"><label for="name">Player name</label><input id="name" placeholder="e.g. Sam" maxlength="20" autocomplete="off"></div>
   <div class="row">
@@ -70,6 +77,8 @@
 <button id="gear" aria-label="Settings">⚙</button>
 <div id="chip"></div>
 <div id="cap"></div>
+<div id="act"></div>
+<div id="book"></div>
 <div id="panel">
   <label>Character <select id="char" style="font:inherit;font-size:14px;padding:6px 8px;border-radius:8px;border:0"></select></label>
   <label>Jump sensitivity <input id="jsens" type="range" min="0.06" max="0.3" step="0.02" value="0.14"></label>
@@ -78,6 +87,7 @@
   <label>Mirror image <input id="mirror" type="checkbox" checked></label>
   <label>Show body dots <input id="dots" type="checkbox"></label>
   <label>Camera brightness <input id="dim" type="range" min="0.15" max="1" step="0.05" value="0.55"></label>
+  <button id="storyBtn" class="pbtn">📖 Tell a story</button>
   <button id="reset">Reset counts</button>
   <h3>Gemini coach</h3>
   <label>Show what's said <input id="caps" type="checkbox" checked></label>
@@ -91,6 +101,7 @@
 import { FilesetResolver, PoseLandmarker } from "./lib/vision_bundle.mjs";
 import { Coach, DEFAULT_MODEL, VOICES } from "./coach.js";
 import { CHARACTERS, CHARACTER_KEYS, useContext } from "./characters.js";
+import { STORIES, StoryRunner } from "./story.js";
 
 // Cache the big tracker files on the phone so the next start is instant (and works offline).
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
@@ -246,17 +257,18 @@ const coach = new Coach({
     chip.textContent = state==="live" ? "Coach" : text;
     chip.title = text;
   },
-  onCaption: (text, who) => {
-    if (!S.caps || !text) return;
-    cap.textContent = text; cap.className = who; cap.style.display = "block";
-    clearTimeout(capTimer); capTimer = setTimeout(() => cap.style.display="none", 4000);
-  },
+  onCaption: (text, who) => showCap(text, who),
 });
+function showCap(text, who){
+  if (!S.caps || !text) return;
+  cap.textContent = text; cap.className = who; cap.style.display = "block";
+  clearTimeout(capTimer); capTimer = setTimeout(() => cap.style.display="none", 5000);
+}
 const coachOn = () => coach.state==="live" || coach.state==="connecting";
 
 let lastSay = 0;
 function say(text, force=false){
-  if(!S.voice || !window.speechSynthesis || coachOn()) return;   // the Gemini coach does the talking
+  if(!S.voice || !window.speechSynthesis || coachOn() || story.active) return;   // the coach or the story does the talking
   const now = performance.now();
   if(!force && now-lastSay < 4000) return;
   lastSay = now;
@@ -329,7 +341,8 @@ function setCharacter(key, from){
   });
   chime(660,6);
   floaters.push({ x:W/2, y:H*0.42, t:-0.4, text:c.name + "!", big:true });
-  if (from!=="coach"){
+  if (from!=="story" && story.active && story.key!==key) story.stop();
+  if (from!=="coach" && from!=="story"){
     say(c.call.replace("You're", `${who()}, you're`), true);
     if (changed) coach.note(`The parent switched the character to ${c.name}; now ${who()} catches ${c.items}.`);
   }
@@ -347,9 +360,55 @@ function onTool(name, args){
     const c = CH(); return { ok:true, character:c.name, catches:c.items };
   }
   if (name==="celebrate"){ celebrate(); return { ok:true }; }
+  if (name==="tell_story"){
+    const title = startStory(String(args.character||S.char).toLowerCase());
+    return title ? { ok:true, title, note:"The story parts will come as [story] messages. For now just say something short like 'Story time!'." } : { ok:false };
+  }
+  if (name==="stop_story"){ story.stop(); return { ok:true }; }
   if (name==="shower_treats"){ shower(Math.max(3, Math.min(10, +args.count||6))); return { ok:true, treats:CH().items }; }
   return { ok:false, error:"unknown tool" };
 }
+
+// ---------- story mode ----------
+// Reads a line with the phone's own voice and resolves when it has finished.
+function speak(text){
+  return new Promise(res => {
+    showCap(text, "coach");
+    const fallback = setTimeout(res, 1500 + text.length*65);
+    if (!S.voice || !window.speechSynthesis){ return; }
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text); u.rate=0.95; u.pitch=1.3;
+    u.onend = () => { clearTimeout(fallback); setTimeout(res, 250); };
+    speechSynthesis.speak(u);
+  });
+}
+const ACT = { jump:"⬆ Jump!", catch:"✋ Catch!", reach:"🙌 Hands up high!", squat:"⬇ Bend down low!" };
+const story = new StoryRunner({
+  narrate: (text, ask, title) => {
+    const praise = story.lastSucceeded; story.lastSucceeded = false;   // only cheer if the child really did it
+    if (coach.state==="live") return coach.narrate(text, ask, title, praise);
+    return speak((praise ? "Yay! " : "") + text + (ask ? " " + ask : ""));
+  },
+  remind: ask => { if (coach.state==="live") coach.remind(ask); else speak(ask); },
+  spawn: n => shower(n),
+  celebrate: () => { chime(880,5); bunnies.forEach(b => { if (b.alive>0) firework(b.x, groundY()-260*sc()); }); },
+  show: st => {
+    const act = $("#act"), book = $("#book");
+    coach.storyMode = !!st;
+    if (!st){ act.style.display = book.style.display = "none"; return; }
+    book.style.display = "block"; book.textContent = `📖 ${st.title} · ${st.step}/${st.steps}`;
+    if (st.act){
+      const count = (st.act==="jump"||st.act==="catch") && st.n>1 ? `<small>${Math.min(st.done,st.n)}/${st.n}</small>` : "";
+      act.innerHTML = ACT[st.act] + count; act.style.display = "block";
+    } else act.style.display = "none";
+  },
+});
+function startStory(key){
+  key = STORIES[key] ? key : S.char;
+  if (key !== S.char) setCharacter(key, "story");
+  return story.start(key) ? STORIES[key].title : null;
+}
+$("#storyBtn").onclick = () => { $("#panel").style.display="none"; if (running) startStory(S.char); };
 
 // ---------- game state ----------
 const FURS = [
@@ -365,7 +424,7 @@ const carrots = [];
 const parts = [];   // sparkles, crumbs, fireworks
 const floaters = []; // "+1" style numbers
 const stars = Array.from({length:90}, () => ({ x:Math.random(), y:Math.random()*0.55, r:Math.random()*1.6+0.4, p:Math.random()*6 }));
-let lastAction = 0, spawnT = 0;
+let lastAction = 0, spawnT = 0, caughtNow = 0, jumpsNow = 0;
 
 function puff(x,y,vx,vy,life,size,color,kind="dot"){ parts.push({x,y,vx,vy,life,max:life,size,color,kind}); }
 function firework(x,y){
@@ -385,13 +444,14 @@ function readBody(b, lm, dt){
   if (Math.abs(drop) < S.jsens*0.8) b.base += (hip.y - b.base)*0.08;
   else { b.sitT += dt; if (b.sitT > 1.2) b.base += (hip.y - b.base)*0.05; }
   if (Math.abs(drop) < S.jsens*0.8) b.sitT = 0;
+  b.drop = drop;
   const up = -drop > S.jsens;
   b.jumped = up && !b.wasUp;    // fires once per jump
   b.wasUp = up;
 }
 
 function bunnyJump(b){
-  b.jumps++; b.pulse = 1; lastAction = performance.now();
+  b.jumps++; b.pulse = 1; lastAction = performance.now(); jumpsNow++;
   if (b.i===0) coach.jump(b.jumps); else coach.note(`Player ${b.i+1} also jumped (their total: ${b.jumps}).`);
   b.vy = -Math.max(b.vy*-1, 900*sc()) ;  // jump (again, even mid-air)
   b.squash = -0.25;
@@ -441,7 +501,7 @@ function updateCarrots(dt, hands){
       c.x = c.fx + (tx-c.fx)*e; c.y = c.fy + (ty-c.fy)*e - Math.sin(k*Math.PI)*120;
       c.rot += dt*10;
       if (k>=1){
-        carrots.splice(i,1); b.carrots++; b.munch=1.2; b.pulse=1; eatSound(CH().eat);
+        carrots.splice(i,1); b.carrots++; caughtNow++; b.munch=1.2; b.pulse=1; eatSound(CH().eat);
         if (b.i===0) coach.carrot(b.carrots); else coach.note(`Player ${b.i+1} also caught a ${CH().item}.`);
         for (let j=0;j<12;j++) puff(tx,ty,rnd(-90,90),rnd(-160,-40),0.8,rnd(2,4),"#ff8a1f","crumb");
         floaters.push({ x:b.x, y:groundY()-260*sc(), t:0, text:"Yum!" });
@@ -625,8 +685,18 @@ function loop(now){
 
   spawnT -= dt;
   const live = carrots.filter(c => c.state==="grow"||c.state==="idle").length;
-  if (spawnT<=0 && live < S.ncar){ spawnCarrot(bodies, v); spawnT = rnd(1.2,2.4); }
+  if (!story.active && spawnT<=0 && live < S.ncar){ spawnCarrot(bodies, v); spawnT = rnd(1.2,2.4); }
   updateCarrots(dt, hands);
+
+  // story mode: did anyone reach up high or bend down low?
+  let reach = false, squat = false;
+  bodies.forEach((body,i) => {
+    const lm = body.lm, nose = lm[0];
+    if ([15,16].every(w => (lm[w].visibility??1) > 0.4 && lm[w].y < nose.y)) reach = true;
+    if ((bunnies[i].drop||0) > 0.3) squat = true;
+  });
+  story.tick(dt, { jumps: jumpsNow, caught: caughtNow, reach, squat });
+  jumpsNow = 0; caughtNow = 0;
 
   if (!coachOn() && now - lastAction > 15000 && bodies.length){ lastAction = now; say(pick([`Jump like a ${CH().name.toLowerCase()}, ${who()}!`, `Catch the ${CH().items}!`, "Can you jump up high?"]), true); }
 

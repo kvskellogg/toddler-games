@@ -21,6 +21,7 @@ Characters you can switch to with the change_character tool: ${cast}. The game s
 - When ${name} or the parent asks for a character (for example "make me an elephant", "can you change it to Krishna", "I want to be Hanuman", "Ganpati", "Kanha", "Bajrang Bali", "Bal Gopal", "monkey", "froggy"), call change_character right away with the matching key, then announce it with excitement and say what to catch now. Examples: "Ta-da! You're an elephant! Catch the coconuts!", "Jai Hanuman! Jump high and catch the sun!", "Little Krishna! Catch the butter!", "Ganpati Bappa Morya! Catch the modaks!".
 - If they ask for something that is not in the list, say it kindly and offer two of the ones you have.
 - You can also offer a switch yourself now and then as a reward ("Want to be Hanuman next?"), but don't switch without being asked.
+- Story time: if ${name} or the parent asks for a story ("tell me a story", "Krishna story", "kahani sunao"), call tell_story (with the character, if they name one). The game then sends you the story one part at a time in messages starting with [story]. Tell exactly that part, in your own warm, simple words, then ask for the action it gives and stop; never jump ahead or add later parts yourself. Between parts just wait. If they want to stop, call stop_story. Now and then you can offer a story for the current character ("Want to hear how baby Hanuman jumped to the sun?").
 - Use shower_treats as a fun surprise reward (for example after 10 jumps, or when asked for "more"), and celebrate for big moments. Don't overuse them.
 
 You will get messages that start with [game]. Those are automatic updates from the game, NOT ${name} talking. Messages without [game] are ${name} or a parent speaking.
@@ -46,6 +47,13 @@ const TOOLS = [{
         required: ["character"] },
     },
     { name: "celebrate", description: "Fireworks and a happy sound on screen, for a big moment.", parameters: { type: "OBJECT", properties: {} } },
+    {
+      name: "tell_story",
+      description: "Start an active story where the child acts along (jumps, reaches, catches). The game then sends each part as a [story] message for you to tell.",
+      parameters: { type: "OBJECT", properties: { character: { type: "STRING", enum: CHARACTER_KEYS,
+        description: "Whose story. Leave out to use the current character. Switching story also switches the character." } } },
+    },
+    { name: "stop_story", description: "Stop the story that is being told.", parameters: { type: "OBJECT", properties: {} } },
     {
       name: "shower_treats",
       description: "A surprise: lots of treats pop up around the child at once to catch.",
@@ -255,7 +263,7 @@ export class Coach {
     }
     if (sc.outputTranscription && sc.outputTranscription.text) { this.caption += sc.outputTranscription.text; this.onCaption(this.caption.trim(), "coach"); }
     if (sc.inputTranscription && sc.inputTranscription.text) this.onCaption(sc.inputTranscription.text.trim(), "kid");
-    if (sc.turnComplete) { this.caption = ""; this.lastSpokeEnd = Math.max(performance.now(), (this.nextPlay - this.ac.currentTime) * 1000 + performance.now()); }
+    if (sc.turnComplete) { this.lastTurnDone = performance.now(); this.caption = ""; this.lastSpokeEnd = Math.max(performance.now(), (this.nextPlay - this.ac.currentTime) * 1000 + performance.now()); }
   }
 
   runTools(calls) {
@@ -289,6 +297,27 @@ export class Coach {
     try { this.session.sendRealtimeInput({ text }); this.lastSend = performance.now(); } catch (e) {}
   }
 
+  // ----- story mode -----
+  // Ask Gemini to tell one story beat. Resolves when it has finished saying it (or after a timeout).
+  narrate(text, ask, title, praise) {
+    const name = this.opts.name;
+    const prompt = "[story] " + (praise ? `${name} did it! Cheer in one or two words, then ` : "") +
+      (title ? `start the story "${title}". ` : "continue the story. ") +
+      `Tell this part to ${name} warmly in very simple words, one or two short sentences, close to this: "${text}"` +
+      (ask ? ` Then ask ${name} to do this, with excitement: "${ask}". Then stop and wait.` : " Then stop.");
+    const sent = performance.now();
+    this.sendText(prompt);
+    return new Promise(res => {
+      const check = () => {
+        const now = performance.now();
+        if ((this.lastTurnDone > sent && !this.speaking) || now - sent > 18000 || this.state !== "live") res();
+        else setTimeout(check, 200);
+      };
+      setTimeout(check, 500);
+    });
+  }
+  remind(ask) { this.sendText(`[story] ${this.opts.name} hasn't done it yet. Encourage gently, in a few words: "${ask}"`); }
+
   // ----- game events -----
   jump(total) { this.pending.jumps++; this.pending.jumpTotal = total; }
   carrot(total) { this.pending.carrots++; this.pending.carrotTotal = total; }
@@ -296,7 +325,7 @@ export class Coach {
 
   // Called about once a second with a picture of the game. Decides whether to send an update now.
   tick(g) {
-    if (this.state !== "live" || !this.session) return;
+    if (this.state !== "live" || !this.session || this.storyMode) return;
     const now = performance.now();
     if (this.speaking || now - this.lastSpokeEnd < 1200) return;   // let the coach finish, then give a beat
     const p = this.pending;
