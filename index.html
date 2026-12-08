@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Rocket Launch</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#0b1030">
+<style>
+  html,body{margin:0;height:100%;background:#0b1030;overflow:hidden;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#fff;touch-action:manipulation}
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+  video{display:none}
+  #start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center;padding:24px;
+    background:radial-gradient(circle at 50% 30%,#2a3a8f,#0b1030 70%)}
+  #start h1{font-size:clamp(36px,7vw,72px);margin:0;line-height:1.05}
+  #start p{margin:0;font-size:18px;max-width:34em;opacity:.85}
+  button{font:inherit;border:0;border-radius:999px;cursor:pointer}
+  #go{font-size:28px;font-weight:700;padding:18px 48px;background:#ff7a1a;color:#fff;box-shadow:0 6px 0 #b34d00}
+  #go:disabled{opacity:.5}
+  .row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+  .opt{padding:10px 18px;background:#ffffff22;color:#fff;font-size:16px}
+  .opt.on{background:#fff;color:#0b1030}
+  #status{font-size:16px;min-height:1.4em;opacity:.9}
+  #gear{position:fixed;top:10px;right:10px;width:48px;height:48px;background:#0006;color:#fff;font-size:24px;display:none;z-index:5}
+  #panel{position:fixed;top:66px;right:10px;background:#0b1030ee;padding:14px;border-radius:16px;display:none;flex-direction:column;gap:10px;z-index:5;width:min(300px,90vw)}
+  #panel label{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:15px}
+  #panel input[type=range]{flex:1}
+</style>
+</head>
+<body>
+<video id="video" playsinline muted></video>
+<canvas id="cv"></canvas>
+
+<div id="start">
+  <h1>🚀 Rocket Launch</h1>
+  <p>Stand back so the camera sees you from head to toe.<br><b>Squat down</b> to fill your rocket with fuel, then <b>jump up</b> to blast off! Wave your arms to make stars.</p>
+  <div class="row">
+    <button class="opt on" data-cam="environment">Back camera</button>
+    <button class="opt" data-cam="user">Front camera</button>
+  </div>
+  <button id="go" disabled>Loading…</button>
+  <div id="status">Loading the body tracker…</div>
+</div>
+
+<button id="gear" aria-label="Settings">⚙</button>
+<div id="panel">
+  <label>Squat sensitivity <input id="sens" type="range" min="0.15" max="0.6" step="0.05" value="0.3"></label>
+  <label>Voice <input id="voice" type="checkbox" checked></label>
+  <label>Mirror image <input id="mirror" type="checkbox" checked></label>
+  <label>Show body dots <input id="dots" type="checkbox"></label>
+  <label>Camera brightness <input id="dim" type="range" min="0.15" max="1" step="0.05" value="0.55"></label>
+</div>
+
+<script type="module">
+import { FilesetResolver, PoseLandmarker } from "./lib/vision_bundle.mjs";
+
+const $ = s => document.querySelector(s);
+const cv = $("#cv"), ctx = cv.getContext("2d"), video = $("#video");
+const statusEl = $("#status"), goBtn = $("#go");
+let W = 0, H = 0, DPR = 1;
+let facing = "environment";
+let landmarker = null;
+
+// ---------- settings ----------
+const S = { sens:0.3, voice:true, mirror:true, dbg:false, dim:0.55 };
+try { Object.assign(S, JSON.parse(localStorage.getItem("rocketSettings")||"{}")); } catch(e){}
+for (const k of ["sens","dim"]) $("#"+k).value = S[k];
+$("#voice").checked=S.voice; $("#mirror").checked=S.mirror; $("#dots").checked=S.dbg;
+$("#panel").addEventListener("input", () => {
+  S.sens=+$("#sens").value; S.dim=+$("#dim").value;
+  S.voice=$("#voice").checked; S.mirror=$("#mirror").checked; S.dbg=$("#dots").checked;
+  try { localStorage.setItem("rocketSettings", JSON.stringify(S)); } catch(e){}
+});
+$("#gear").onclick = () => { const p=$("#panel"); p.style.display = p.style.display==="flex"?"none":"flex"; };
+document.querySelectorAll("[data-cam]").forEach(b => b.onclick = () => {
+  facing = b.dataset.cam;
+  document.querySelectorAll("[data-cam]").forEach(x => x.classList.toggle("on", x===b));
+});
+
+function resize(){
+  DPR = Math.min(window.devicePixelRatio||1, 1.5);
+  W = innerWidth; H = innerHeight;
+  cv.width = W*DPR; cv.height = H*DPR;
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+addEventListener("resize", resize); resize();
+
+// ---------- load the pose model ----------
+(async () => {
+  try {
+    const files = await FilesetResolver.forVisionTasks(new URL("./lib/wasm", location.href).href);
+    const opts = d => ({
+      baseOptions:{ modelAssetPath:"./lib/pose_landmarker_lite.task", delegate:d },
+      runningMode:"VIDEO", numPoses:3,
+      minPoseDetectionConfidence:0.4, minPosePresenceConfidence:0.4, minTrackingConfidence:0.4
+    });
+    try { landmarker = await PoseLandmarker.createFromOptions(files, opts("GPU")); }
+    catch(e){ landmarker = await PoseLandmarker.createFromOptions(files, opts("CPU")); }
+    statusEl.textContent = "Ready! Plug the phone into the TV, then tap Start.";
+    goBtn.disabled = false; goBtn.textContent = "Start";
+  } catch(e) {
+    statusEl.textContent = "Couldn't load the body tracker: " + e.message;
+  }
+})();
+
+// ---------- sound (made in code, no files) ----------
+let AC = null, rumbleGain = null;
+function initAudio(){
+  AC = new (window.AudioContext||window.webkitAudioContext)();
+  const len = AC.sampleRate*2, buf = AC.createBuffer(1,len,AC.sampleRate), d = buf.getChannelData(0);
+  for (let i=0;i<len;i++) d[i]=Math.random()*2-1;
+  AC.noise = buf;
+  const src = AC.createBufferSource(); src.buffer=buf; src.loop=true;
+  const lp = AC.createBiquadFilter(); lp.type="lowpass"; lp.frequency.value=140;
+  rumbleGain = AC.createGain(); rumbleGain.gain.value=0;
+  src.connect(lp).connect(rumbleGain).connect(AC.destination); src.start();
+}
+function whoosh(power){
+  if(!AC) return;
+  const t=AC.currentTime, src=AC.createBufferSource(); src.buffer=AC.noise;
+  const bp=AC.createBiquadFilter(); bp.type="bandpass"; bp.Q.value=1.2;
+  bp.frequency.setValueAtTime(200,t); bp.frequency.exponentialRampToValueAtTime(2500,t+1.6);
+  const g=AC.createGain(); g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(0.5+power*0.4,t+0.1); g.gain.exponentialRampToValueAtTime(0.0001,t+2);
+  src.connect(bp).connect(g).connect(AC.destination); src.start(t); src.stop(t+2.1);
+}
+function chime(base=660, n=4){
+  if(!AC) return;
+  const t=AC.currentTime, notes=[0,4,7,12,16,19];
+  for(let i=0;i<n;i++){
+    const o=AC.createOscillator(), g=AC.createGain(); o.type="triangle";
+    o.frequency.value = base*Math.pow(2,notes[i%notes.length]/12);
+    const s=t+i*0.08; g.gain.setValueAtTime(0.0001,s);
+    g.gain.exponentialRampToValueAtTime(0.25,s+0.02); g.gain.exponentialRampToValueAtTime(0.0001,s+0.6);
+    o.connect(g).connect(AC.destination); o.start(s); o.stop(s+0.7);
+  }
+}
+function boom(){
+  if(!AC) return;
+  const t=AC.currentTime, src=AC.createBufferSource(); src.buffer=AC.noise;
+  const lp=AC.createBiquadFilter(); lp.type="lowpass"; lp.frequency.setValueAtTime(1200,t); lp.frequency.exponentialRampToValueAtTime(100,t+0.8);
+  const g=AC.createGain(); g.gain.setValueAtTime(0.6,t); g.gain.exponentialRampToValueAtTime(0.0001,t+0.9);
+  src.connect(lp).connect(g).connect(AC.destination); src.start(t); src.stop(t+1);
+  setTimeout(()=>chime(880,6),150);
+}
+let lastSay = 0;
+function say(text, force=false){
+  if(!S.voice || !window.speechSynthesis) return;
+  const now = performance.now();
+  if(!force && now-lastSay < 3500) return;
+  lastSay = now;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text); u.rate=0.95; u.pitch=1.3;
+  speechSynthesis.speak(u);
+}
+
+// ---------- start ----------
+goBtn.onclick = async () => {
+  goBtn.disabled = true; statusEl.textContent = "Starting camera…";
+  try { initAudio(); } catch(e){}
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio:false,
+      video:{ facingMode:facing, width:{ideal:1280}, height:{ideal:720} } });
+    video.srcObject = stream; await video.play();
+  } catch(e) {
+    statusEl.textContent = "Camera didn't start: " + e.message + ". Allow camera access and try again.";
+    goBtn.disabled = false; return;
+  }
+  try { await document.documentElement.requestFullscreen(); await screen.orientation.lock("landscape"); } catch(e){}
+  try { await navigator.wakeLock.request("screen"); } catch(e){}
+  $("#start").style.display="none"; $("#gear").style.display="block";
+  say("Squat down low to fill up your rocket!", true);
+  requestAnimationFrame(loop);
+};
+document.addEventListener("visibilitychange", async () => {
+  if(document.visibilityState==="visible"){ try{ await navigator.wakeLock.request("screen"); }catch(e){} }
+});
+
+// ---------- mapping camera -> screen ----------
+function view(){
+  const vw=video.videoWidth||1280, vh=video.videoHeight||720;
+  const s=Math.max(W/vw, H/vh);
+  return { vw, vh, s, ox:(W-vw*s)/2, oy:(H-vh*s)/2 };
+}
+function toScreen(p, v){
+  let x = p.x*v.vw*v.s + v.ox; const y = p.y*v.vh*v.s + v.oy;
+  if (S.mirror) x = W - x;
+  return { x, y };
+}
+
+// ---------- game state ----------
+const COLORS = [
+  { body:"#ff7a1a", dark:"#c24f00", fin:"#ffd23f", name:"orange" },
+  { body:"#3aa0ff", dark:"#1660b8", fin:"#7cf0c8", name:"blue" },
+  { body:"#ff4fa3", dark:"#b8236e", fin:"#c8a8ff", name:"pink" },
+];
+const rockets = COLORS.map((c,i) => ({
+  i, c, x:W*(i+1)/4, alive:0, state:"ready", fuel:0, power:0, t:0, alt:0, wob:0,
+  base:null, torso:0.25, prevHip:null, vel:0, squatT:0, sitT:0, squat:false, jumped:false
+}));
+const parts = [];   // sparkles, smoke, fireworks
+const stars = Array.from({length:90}, () => ({ x:Math.random(), y:Math.random()*0.55, r:Math.random()*1.6+0.4, p:Math.random()*6 }));
+
+function puff(x,y,vx,vy,life,size,color,kind="dot"){ parts.push({x,y,vx,vy,life,max:life,size,color,kind}); }
+function firework(x,y,color){
+  for(let k=0;k<60;k++){ const a=Math.random()*Math.PI*2, sp=120+Math.random()*260;
+    puff(x,y,Math.cos(a)*sp,Math.sin(a)*sp,1.4+Math.random()*0.6,3+Math.random()*3,
+      k%3? color : ["#fff","#ffe27a","#9ff"][k%3],"star"); }
+}
+
+const avg = (a,b) => ({ x:(a.x+b.x)/2, y:(a.y+b.y)/2, v:Math.min(a.visibility??1,b.visibility??1) });
+
+// Turn one person's body into "squatting" / "jumped" signals.
+function readBody(r, lm, dt){
+  const hip = avg(lm[23],lm[24]), sh = avg(lm[11],lm[12]);
+  const torso = Math.max(0.05, hip.y - sh.y);
+  r.torso += (torso - r.torso)*0.1;
+  if (r.base===null) r.base = hip.y;
+  if (r.prevHip!==null) r.vel = r.vel*0.6 + ((hip.y - r.prevHip)/Math.max(dt,0.001))*0.4;
+  r.prevHip = hip.y;
+  const drop = (hip.y - r.base)/r.torso;        // + = lower than normal standing
+  const still = Math.abs(r.vel) < 0.25;
+  // learn the "standing" hip height when standing still
+  if (still && drop < S.sens*0.7) r.base += (hip.y - r.base)*0.05;
+  if (drop > S.sens) { r.sitT += dt; if (r.sitT > 6) r.base += (hip.y - r.base)*0.01; } else r.sitT = 0;
+  r.squat = drop > S.sens;
+  // jump = hips go clearly above standing height
+  // (fires once, the moment the hips rise clearly above normal standing height)
+  const up = -drop > 0.15;
+  r.jumped = up && !r.wasUp;
+  r.wasUp = up;
+}
+
+function launch(r, power){
+  r.state="flying"; r.power=Math.min(1.3,power); r.t=0; r.fuel=0;
+  whoosh(r.power);
+  say(["Blast off!","Whoosh!","Up, up and away!","Wow, so high!"][Math.floor(Math.random()*4)], true);
+}
+
+function updateRocket(r, dt){
+  r.wob += dt;
+  if (r.state==="ready" || r.state==="charging") {
+    if (r.alive > 0 && r.squat) {
+      r.state="charging"; r.squatT += dt; r.fuel = Math.min(1, r.fuel + dt*0.75);
+      if (Math.random()<0.6) puff(r.x+(Math.random()-0.5)*50, H-40, (Math.random()-0.5)*60, -40-Math.random()*40, 1.2, 10+Math.random()*12, "rgba(220,220,230,", "smoke");
+      if (r.fuel>=1 && r.squatT>1.3) say("Now jump!");
+    } else {
+      if (r.state==="charging" && r.fuel > 0.3) { launch(r, r.fuel); return; }  // stood up fast = launch
+      r.state="ready"; r.squatT=0; r.fuel = Math.max(0, r.fuel - dt*0.3);
+    }
+    if (r.alive > 0 && r.jumped) launch(r, Math.max(r.fuel, 0.45) + 0.35);
+  } else if (r.state==="flying") {
+    r.t += dt;
+    const top = H*0.12 - (r.power>0.95 ? H*0.5 : 0);
+    const target = (H-150) - (H-150-top)*(0.55 + 0.45*Math.min(1,r.power));  // even small launches go high
+    const k = Math.min(1, r.t/1.6), ease = 1-Math.pow(1-k,3);
+    r.alt = ((H-150) - target)*ease;
+    const fy = H-80-r.alt;
+    for (let j=0;j<3;j++) puff(r.x+(Math.random()-0.5)*14, fy+10, (Math.random()-0.5)*80, 120+Math.random()*120, 0.5, 6+Math.random()*8, j?"#ffb627":"#ff4d1a", "fire");
+    if (r.t>=1.6 && !r.boomed){ r.boomed=true; firework(r.x, Math.max(H*0.15, H-150-r.alt), r.c.fin); boom(); }
+    if (r.t>2.8){ r.state="landing"; r.t=0; r.boomed=false; }
+  } else if (r.state==="landing") {
+    r.t += dt;
+    r.alt = Math.max(0, r.alt - dt*Math.max(120, r.alt*0.6));
+    if (r.alt<=0){ r.state="ready"; r.alt=0; chime(523,3); say("Squat down for another one!"); }
+  }
+}
+
+// ---------- drawing ----------
+function drawRocket(r){
+  if (r.alive<=0 && r.state==="ready") return;
+  const a = Math.min(1, r.alive>0 ? 1 : 0.4);
+  const shake = r.state==="charging" ? (Math.random()-0.5)*6*r.fuel : 0;
+  const x = r.x + shake, y = H-80 - r.alt, sc = Math.max(0.8, Math.min(1.6, H/600));
+  ctx.save(); ctx.globalAlpha=a; ctx.translate(x,y); ctx.scale(sc,sc);
+  if (r.state==="landing"){ // parachute
+    ctx.fillStyle=r.c.fin; ctx.beginPath(); ctx.arc(0,-150,55,Math.PI,0); ctx.fill();
+    ctx.strokeStyle="#fff"; ctx.lineWidth=2; ctx.beginPath();
+    ctx.moveTo(-55,-150); ctx.lineTo(-14,-95); ctx.moveTo(55,-150); ctx.lineTo(14,-95); ctx.moveTo(0,-150); ctx.lineTo(0,-110); ctx.stroke();
+  }
+  // fins
+  ctx.fillStyle=r.c.dark;
+  ctx.beginPath(); ctx.moveTo(-20,-10); ctx.lineTo(-40,15); ctx.lineTo(-20,8); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(20,-10); ctx.lineTo(40,15); ctx.lineTo(20,8); ctx.fill();
+  // body
+  const g=ctx.createLinearGradient(-22,0,22,0); g.addColorStop(0,r.c.dark); g.addColorStop(0.45,r.c.body); g.addColorStop(1,r.c.dark);
+  ctx.fillStyle=g; ctx.beginPath(); ctx.moveTo(0,-105);
+  ctx.bezierCurveTo(30,-80,24,-20,20,10); ctx.lineTo(-20,10); ctx.bezierCurveTo(-24,-20,-30,-80,0,-105); ctx.fill();
+  // window
+  ctx.fillStyle="#fff"; ctx.beginPath(); ctx.arc(0,-55,13,0,7); ctx.fill();
+  ctx.fillStyle="#8fd3ff"; ctx.beginPath(); ctx.arc(0,-55,9,0,7); ctx.fill();
+  ctx.fillStyle="#fff"; ctx.beginPath(); ctx.arc(-3,-58,3,0,7); ctx.fill();
+  // nozzle
+  ctx.fillStyle="#555"; ctx.fillRect(-12,10,24,8);
+  ctx.restore();
+  // fuel meter
+  if (r.state==="ready"||r.state==="charging"){
+    const mw=90, mx=r.x-mw/2, my=H-30;
+    ctx.fillStyle="#0008"; ctx.beginPath(); ctx.roundRect(mx-3,my-3,mw+6,18,9); ctx.fill();
+    ctx.fillStyle = r.fuel>=1 ? "#7cff6b" : r.c.fin; ctx.beginPath(); ctx.roundRect(mx,my,mw*r.fuel,12,6); ctx.fill();
+  }
+}
+
+function drawSky(t){
+  const g=ctx.createLinearGradient(0,0,0,H*0.6);
+  g.addColorStop(0,"rgba(10,14,50,0.85)"); g.addColorStop(1,"rgba(10,14,50,0)");
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H*0.6);
+  for (const s of stars){ ctx.globalAlpha=0.5+0.5*Math.sin(t*2+s.p); ctx.fillStyle="#fff";
+    ctx.beginPath(); ctx.arc(s.x*W, s.y*H, s.r, 0, 7); ctx.fill(); }
+  ctx.globalAlpha=1;
+  // a moon and a ringed planet to aim for
+  ctx.fillStyle="#f4f1d0"; ctx.beginPath(); ctx.arc(W*0.86,H*0.12,Math.min(W,H)*0.06,0,7); ctx.fill();
+  ctx.fillStyle="#e6e1b5"; ctx.beginPath(); ctx.arc(W*0.85,H*0.11,Math.min(W,H)*0.012,0,7); ctx.fill();
+  const px=W*0.14, py=H*0.16, pr=Math.min(W,H)*0.045;
+  ctx.fillStyle="#b48cff"; ctx.beginPath(); ctx.arc(px,py,pr,0,7); ctx.fill();
+  ctx.strokeStyle="#ffd6f5"; ctx.lineWidth=4; ctx.beginPath(); ctx.ellipse(px,py,pr*1.8,pr*0.45,-0.3,0,7); ctx.stroke();
+  // launch ground
+  ctx.fillStyle="rgba(20,30,70,0.6)"; ctx.fillRect(0,H-50,W,50);
+}
+
+function drawParts(dt){
+  for (let i=parts.length-1;i>=0;i--){
+    const p=parts[i]; p.life-=dt;
+    if (p.life<=0){ parts.splice(i,1); continue; }
+    p.x+=p.vx*dt; p.y+=p.vy*dt;
+    if (p.kind==="star"){ p.vy+=160*dt; p.vx*=0.98; }
+    if (p.kind==="smoke"){ p.size+=dt*20; }
+    const f=p.life/p.max;
+    ctx.globalAlpha = Math.max(0,f);
+    ctx.fillStyle = p.kind==="smoke" ? p.color+(0.5*f)+")" : p.color;
+    ctx.beginPath(); ctx.arc(p.x,p.y,p.size*(p.kind==="fire"?f:1),0,7); ctx.fill();
+  }
+  ctx.globalAlpha=1;
+  if (parts.length>900) parts.splice(0, parts.length-900);
+}
+
+// ---------- main loop ----------
+let lastT = performance.now(), lastVid = -1, people = [];
+function loop(now){
+  const dt = Math.min(0.1, (now-lastT)/1000); lastT = now;
+  const v = view();
+
+  if (landmarker && video.readyState>=2 && video.currentTime!==lastVid){
+    lastVid = video.currentTime;
+    try { people = landmarker.detectForVideo(video, now).landmarks || []; } catch(e){ people = []; }
+  }
+
+  // match people to rockets, left to right on screen
+  const bodies = people.map(lm => ({ lm, sx: toScreen(avg(lm[23],lm[24]), v).x }))
+                       .sort((a,b)=>a.sx-b.sx).slice(0,3);
+  rockets.forEach((r,i) => {
+    const b = bodies[i];
+    if (b){
+      r.alive = 2;
+      readBody(r, b.lm, dt);
+      const tx = Math.max(60, Math.min(W-60, b.sx));
+      if (r.state==="ready"||r.state==="charging") r.x += (tx-r.x)*Math.min(1,dt*6);
+    } else { r.alive -= dt; r.squat=false; r.jumped=false; if (r.alive<=0) { r.base=null; r.prevHip=null; } }
+    updateRocket(r, dt);
+  });
+
+  // draw camera (dimmed) + space overlay
+  ctx.fillStyle="#0b1030"; ctx.fillRect(0,0,W,H);
+  if (video.readyState>=2){
+    ctx.save(); ctx.globalAlpha=S.dim;
+    if (S.mirror){ ctx.translate(W,0); ctx.scale(-1,1); }
+    ctx.drawImage(video, v.ox, v.oy, v.vw*v.s, v.vh*v.s);
+    ctx.restore();
+  }
+  drawSky(now/1000);
+
+  // magic hands: sparkles from wrists, more when moving fast
+  for (const b of bodies){
+    for (const w of [15,16]){
+      const p=b.lm[w]; if ((p.visibility??1) < 0.5) continue;
+      const s=toScreen(p,v);
+      const prev = handPrev.get(w+"_"+bodies.indexOf(b)) || s;
+      const speed = Math.hypot(s.x-prev.x, s.y-prev.y)/Math.max(dt,0.001);
+      handPrev.set(w+"_"+bodies.indexOf(b), s);
+      const n = speed>400 ? 4 : speed>150 ? 1 : (Math.random()<0.15?1:0);
+      for (let k=0;k<n;k++) puff(s.x,s.y,(Math.random()-0.5)*120,(Math.random()-0.5)*120-30,0.9,2+Math.random()*4,
+        ["#fff","#ffe27a","#9ff","#ffb3ec"][Math.floor(Math.random()*4)],"star");
+      if (speed>900 && Math.random()<0.02) chime(990,2);
+    }
+  }
+
+  drawParts(dt);
+  rockets.forEach(drawRocket);
+
+  if (S.dbg){
+    ctx.fillStyle="#7cff6b";
+    for (const b of bodies) for (const p of b.lm){ const s=toScreen(p,v); ctx.fillRect(s.x-3,s.y-3,6,6); }
+    ctx.font="16px system-ui"; ctx.fillStyle="#fff";
+    rockets.forEach((r,i)=>{ if(r.alive>0) ctx.fillText(`P${i+1} ${r.squat?"SQUAT":""} ${r.state} fuel ${r.fuel.toFixed(2)}`, 12, 24+i*20); });
+  }
+
+  // gentle hint when nobody is visible
+  if (!bodies.length){
+    ctx.fillStyle="#fff"; ctx.textAlign="center"; ctx.font=`bold ${Math.round(Math.min(W,H)*0.06)}px system-ui`;
+    ctx.fillText("Step back so I can see you! 👀", W/2, H*0.5); ctx.textAlign="start";
+  }
+
+  // rumble louder when anyone is fueling
+  if (rumbleGain){ const f=Math.max(0,...rockets.map(r=>r.state==="charging"?r.fuel:0)); rumbleGain.gain.value += (f*0.5-rumbleGain.gain.value)*0.1; }
+
+  requestAnimationFrame(loop);
+}
+const handPrev = new Map();
+</script>
+</body>
+</html>
