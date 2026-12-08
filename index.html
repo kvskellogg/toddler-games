@@ -28,6 +28,19 @@
   #panel label{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:15px}
   #panel input[type=range]{flex:1}
   #reset{padding:10px;background:#ffffff22;color:#fff;font-size:15px}
+  #panel input[type=text],#panel select{font:inherit;font-size:14px;padding:6px 8px;border-radius:8px;border:0;width:11em}
+  #panel h3{margin:6px 0 0;font-size:14px;opacity:.7;font-weight:600}
+  details#gem{background:#ffffff14;border-radius:16px;padding:10px 16px;max-width:30em;text-align:left}
+  details#gem summary{cursor:pointer;font-size:17px;font-weight:600}
+  details#gem .row{justify-content:flex-start;margin-top:10px}
+  details#gem small{display:block;margin-top:8px;opacity:.75;font-size:13px;line-height:1.4}
+  #gkey{font:inherit;font-size:16px;padding:8px 12px;border-radius:10px;border:0;flex:1;min-width:12em}
+  #chip{position:fixed;top:10px;left:10px;padding:8px 14px;border-radius:999px;background:#0008;font-size:15px;display:none;z-index:4;max-width:60vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #chip.live::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:#7cff6b;margin-right:8px}
+  #chip.talk::before{background:#ffcf3a}
+  #chip.error{background:#a0213bcc}
+  #cap{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);max-width:80vw;padding:8px 18px;border-radius:14px;background:#0b1030cc;font-size:clamp(16px,2.4vw,26px);text-align:center;display:none;z-index:4}
+  #cap.kid{color:#ffcf8a}
 </style>
 </head>
 <body>
@@ -42,11 +55,20 @@
     <button class="opt on" data-cam="environment">Back camera</button>
     <button class="opt" data-cam="user">Front camera</button>
   </div>
+  <details id="gem">
+    <summary>🎙 Gemini voice coach (optional)</summary>
+    <div class="row"><label><input type="checkbox" id="coach"> Use the voice coach</label></div>
+    <div class="row"><input id="gkey" type="password" placeholder="Gemini API key" autocomplete="off" spellcheck="false"></div>
+    <div class="row"><label>Voice <select id="gvoice"></select></label></div>
+    <small>The coach watches the game (jumps, carrots), talks to your child and listens to them. The key and name are saved on this phone only. Your child's voice is sent to Google Gemini; camera photos are only sent if you turn that on in ⚙.</small>
+  </details>
   <button id="go" disabled>Loading…</button>
   <div id="status">Loading the body tracker…</div>
 </div>
 
 <button id="gear" aria-label="Settings">⚙</button>
+<div id="chip"></div>
+<div id="cap"></div>
 <div id="panel">
   <label>Jump sensitivity <input id="jsens" type="range" min="0.06" max="0.3" step="0.02" value="0.14"></label>
   <label>Carrots at once <input id="ncar" type="range" min="1" max="5" step="1" value="3"></label>
@@ -55,10 +77,20 @@
   <label>Show body dots <input id="dots" type="checkbox"></label>
   <label>Camera brightness <input id="dim" type="range" min="0.15" max="1" step="0.05" value="0.55"></label>
   <button id="reset">Reset counts</button>
+  <h3>Gemini coach</h3>
+  <label>Show what's said <input id="caps" type="checkbox" checked></label>
+  <label>Child can interrupt <input id="gint" type="checkbox"></label>
+  <label>Let Gemini see camera <input id="gsee" type="checkbox"></label>
+  <label>Model <input id="gmodel" type="text" spellcheck="false"></label>
+  <small style="opacity:.7">Camera and model changes apply next time you tap Start.</small>
 </div>
 
 <script type="module">
 import { FilesetResolver, PoseLandmarker } from "./lib/vision_bundle.mjs";
+import { Coach, DEFAULT_MODEL, VOICES } from "./coach.js";
+
+// Cache the big tracker files on the phone so the next start is instant (and works offline).
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 
 const $ = s => document.querySelector(s);
 const cv = $("#cv"), ctx = cv.getContext("2d"), video = $("#video");
@@ -70,14 +102,26 @@ const rnd = (a,b) => a + Math.random()*(b-a);
 const pick = a => a[Math.floor(Math.random()*a.length)];
 
 // ---------- settings (saved on this phone only) ----------
-const S = { jsens:0.14, ncar:3, voice:true, mirror:true, dbg:false, dim:0.55, name:"" };
+const S = { jsens:0.14, ncar:3, voice:true, mirror:true, dbg:false, dim:0.55, name:"",
+            coach:false, gkey:"", gvoice:"Aoede", gmodel:DEFAULT_MODEL, gsee:false, gint:false, caps:true };
 try { Object.assign(S, JSON.parse(localStorage.getItem("bunnySettings")||"{}")); } catch(e){}
 $("#jsens").value=S.jsens; $("#ncar").value=S.ncar; $("#dim").value=S.dim; $("#name").value=S.name;
 $("#voice").checked=S.voice; $("#mirror").checked=S.mirror; $("#dots").checked=S.dbg;
+$("#gvoice").innerHTML = VOICES.map(v => `<option>${v}</option>`).join("");
+$("#coach").checked=S.coach; $("#gkey").value=S.gkey; $("#gvoice").value=S.gvoice; $("#gmodel").value=S.gmodel;
+$("#gsee").checked=S.gsee; $("#gint").checked=S.gint; $("#caps").checked=S.caps;
+if (S.coach) $("#gem").open = true;
+$("#gem").addEventListener("input", () => {
+  S.coach=$("#coach").checked; S.gkey=$("#gkey").value.trim(); S.gvoice=$("#gvoice").value; save();
+});
 function save(){ try { localStorage.setItem("bunnySettings", JSON.stringify(S)); } catch(e){} }
 $("#panel").addEventListener("input", () => {
   S.jsens=+$("#jsens").value; S.ncar=+$("#ncar").value; S.dim=+$("#dim").value;
-  S.voice=$("#voice").checked; S.mirror=$("#mirror").checked; S.dbg=$("#dots").checked; save();
+  S.voice=$("#voice").checked; S.mirror=$("#mirror").checked; S.dbg=$("#dots").checked;
+  S.gsee=$("#gsee").checked; S.gint=$("#gint").checked; S.caps=$("#caps").checked;
+  S.gmodel=$("#gmodel").value.trim()||DEFAULT_MODEL; save();
+  if (coach.opts) coach.opts.interruptible = S.gint;
+  if (!S.caps) $("#cap").style.display="none";
 });
 $("#name").addEventListener("input", () => { S.name=$("#name").value.trim(); save(); });
 $("#gear").onclick = () => { const p=$("#panel"); p.style.display = p.style.display==="flex"?"none":"flex"; };
@@ -155,9 +199,27 @@ function pop(){
   g.gain.setValueAtTime(0.2,t); g.gain.exponentialRampToValueAtTime(0.0001,t+0.12);
   o.connect(g).connect(AC.destination); o.start(t); o.stop(t+0.15);
 }
+// ---------- Gemini coach ----------
+const chip = $("#chip"), cap = $("#cap");
+let capTimer = 0;
+const coach = new Coach({
+  onStatus: (state, text) => {
+    chip.style.display = state==="off" ? "none" : "block";
+    chip.className = state==="live" ? "live" : state==="error" ? "error" : "";
+    chip.textContent = state==="live" ? "Coach" : text;
+    chip.title = text;
+  },
+  onCaption: (text, who) => {
+    if (!S.caps || !text) return;
+    cap.textContent = text; cap.className = who; cap.style.display = "block";
+    clearTimeout(capTimer); capTimer = setTimeout(() => cap.style.display="none", 4000);
+  },
+});
+const coachOn = () => coach.state==="live" || coach.state==="connecting";
+
 let lastSay = 0;
 function say(text, force=false){
-  if(!S.voice || !window.speechSynthesis) return;
+  if(!S.voice || !window.speechSynthesis || coachOn()) return;   // the Gemini coach does the talking
   const now = performance.now();
   if(!force && now-lastSay < 4000) return;
   lastSay = now;
@@ -172,9 +234,17 @@ goBtn.onclick = async () => {
   goBtn.disabled = true; statusEl.textContent = "Starting camera…";
   try { initAudio(); } catch(e){}
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio:false,
-      video:{ facingMode:facing, width:{ideal:1280}, height:{ideal:720} } });
+    const useCoach = S.coach && S.gkey;
+    // 960x540 is plenty for body tracking and much lighter for the phone than full HD.
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: useCoach ? { echoCancellation:true, noiseSuppression:true, autoGainControl:true } : false,
+      video:{ facingMode:facing, width:{ideal:960}, height:{ideal:540}, frameRate:{ideal:30} } });
     video.srcObject = stream; await video.play();
+    if (useCoach){
+      coach.start({ apiKey:S.gkey, model:S.gmodel, voice:S.gvoice, name:S.name, ac:AC, micStream:stream,
+                    interruptible:S.gint, videoEl:video, sendVideo:S.gsee })
+           .catch(e => coach.onStatus("error", "Coach couldn't start: " + e.message));
+    }
   } catch(e) {
     statusEl.textContent = "Camera didn't start: " + e.message + ". Allow camera access and try again.";
     goBtn.disabled = false; return;
@@ -184,7 +254,9 @@ goBtn.onclick = async () => {
   $("#start").style.display="none"; $("#gear").style.display="block";
   say(`Hi ${who()}! You are a bunny! Jump, jump, jump!`, true);
   lastAction = performance.now();
+  startDetection();
   requestAnimationFrame(loop);
+  setInterval(coachTick, 1000);
 };
 document.addEventListener("visibilitychange", async () => {
   if(document.visibilityState==="visible"){ try{ await navigator.wakeLock.request("screen"); }catch(e){} }
@@ -244,6 +316,7 @@ function readBody(b, lm, dt){
 
 function bunnyJump(b){
   b.jumps++; b.pulse = 1; lastAction = performance.now();
+  if (b.i===0) coach.jump(b.jumps); else coach.note(`Player ${b.i+1} also jumped (their total: ${b.jumps}).`);
   b.vy = -Math.max(b.vy*-1, 900*sc()) ;  // jump (again, even mid-air)
   b.squash = -0.25;
   boing();
@@ -293,6 +366,7 @@ function updateCarrots(dt, hands){
       c.rot += dt*10;
       if (k>=1){
         carrots.splice(i,1); b.carrots++; b.munch=1.2; b.pulse=1; crunch();
+        if (b.i===0) coach.carrot(b.carrots); else coach.note(`Player ${b.i+1} also caught a carrot.`);
         for (let j=0;j<12;j++) puff(tx,ty,rnd(-90,90),rnd(-160,-40),0.8,rnd(2,4),"#ff8a1f","crumb");
         floaters.push({ x:b.x, y:groundY()-200*sc(), t:0, text:"Yum!" });
         if (b.carrots % 5 === 0){ firework(b.x, H*0.3); say(`Yummy! ${b.carrots} carrots!`, true); }
@@ -446,20 +520,49 @@ function drawFloaters(dt){
 }
 
 // ---------- main loop ----------
-let lastT = performance.now(), lastVid = -1, people = [];
+let lastT = performance.now(), people = [], lastBodies = [], detMs = 0, detFps = 0, drawFps = 0;
+// Run body tracking once per new camera frame, separately from drawing, so the screen stays smooth.
+function startDetection(){
+  let lastVid = -1, n = 0, t0 = performance.now();
+  const step = () => {
+    if (landmarker && video.readyState>=2 && video.currentTime!==lastVid){
+      lastVid = video.currentTime;
+      const a = performance.now();
+      try { people = landmarker.detectForVideo(video, a).landmarks || []; } catch(e){ people = []; }
+      detMs = detMs*0.9 + (performance.now()-a)*0.1; n++;
+      if (a - t0 > 1000){ detFps = n*1000/(a-t0); n = 0; t0 = a; }
+    }
+    if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(step); else setTimeout(step, 16);
+  };
+  step();
+}
+
+// Once a second, tell the Gemini coach what's happening (it decides whether to speak).
+function coachTick(){
+  if (coach.state!=="live") return;
+  const v = view(), body = lastBodies[0];
+  const desc = [];
+  if (body){
+    const sh = toScreen(avg(body.lm[11],body.lm[12]), v), hip = toScreen(avg(body.lm[23],body.lm[24]), v);
+    for (const c of carrots){ if (c.state!=="idle") continue;
+      const side = Math.abs(c.x-sh.x) < (hip.y-sh.y)*0.5 ? "" : ((c.x<sh.x) === S.mirror ? " on their left side" : " on their right side");
+      const high = c.y < sh.y - (hip.y-sh.y)*0.3 ? "up high above their head" : "at arm height";
+      desc.push(high + side);
+    }
+  }
+  coach.tick({ name: who(), visible: !!body, idleSec: (performance.now()-lastAction)/1000, carrots: desc });
+}
 const handPrev = new Map();
 function loop(now){
   const dt = Math.min(0.1, (now-lastT)/1000); lastT = now;
   const v = view(), s = sc();
 
-  if (landmarker && video.readyState>=2 && video.currentTime!==lastVid){
-    lastVid = video.currentTime;
-    try { people = landmarker.detectForVideo(video, now).landmarks || []; } catch(e){ people = []; }
-  }
+  drawFps = drawFps*0.95 + (1/Math.max(dt,0.001))*0.05;
 
   // match people to bunnies, left to right on screen
   const bodies = people.map(lm => ({ lm, sx: toScreen(avg(lm[23],lm[24]), v).x }))
                        .sort((a,b)=>a.sx-b.sx).slice(0,3);
+  lastBodies = bodies;
   bunnies.forEach((b,i) => {
     const body = bodies[i];
     if (body){
@@ -484,7 +587,7 @@ function loop(now){
   if (spawnT<=0 && live < S.ncar){ spawnCarrot(bodies, v); spawnT = rnd(1.2,2.4); }
   updateCarrots(dt, hands);
 
-  if (now - lastAction > 15000 && bodies.length){ lastAction = now; say(pick([`Jump like a bunny, ${who()}!`, "Catch the carrots! The bunny is hungry!", "Can you jump up high?"]), true); }
+  if (!coachOn() && now - lastAction > 15000 && bodies.length){ lastAction = now; say(pick([`Jump like a bunny, ${who()}!`, "Catch the carrots! The bunny is hungry!", "Can you jump up high?"]), true); }
 
   // draw camera (dimmed) + night sky
   ctx.fillStyle="#0b1030"; ctx.fillRect(0,0,W,H);
@@ -518,7 +621,8 @@ function loop(now){
     ctx.fillStyle="#7cff6b";
     for (const b of bodies) for (const p of b.lm){ const q=toScreen(p,v); ctx.fillRect(q.x-3,q.y-3,6,6); }
     ctx.font="16px system-ui"; ctx.fillStyle="#fff";
-    bunnies.forEach((b,i)=>{ if(b.alive>0) ctx.fillText(`P${i+1} ${b.wasUp?"UP":""} jumps ${b.jumps} carrots ${b.carrots}`, 12, 24+i*20); });
+    ctx.fillText(`screen ${drawFps.toFixed(0)} fps · tracking ${detFps.toFixed(0)} fps (${detMs.toFixed(0)} ms) · camera ${video.videoWidth}x${video.videoHeight}`, 12, H-60);
+    bunnies.forEach((b,i)=>{ if(b.alive>0) ctx.fillText(`P${i+1} ${b.wasUp?"UP":""} jumps ${b.jumps} carrots ${b.carrots}`, 12, 84+i*20); });
   }
 
   if (!bodies.length){

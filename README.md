@@ -24,7 +24,28 @@ The phone camera watches the players, and the phone screen is shown on the TV.
 The ⚙ button (top right) has jump sensitivity, how many carrots at once, voice on/off,
 mirror, camera brightness, "show body dots" for checking the tracking, and reset counts.
 
+## Gemini voice coach (optional)
+A live voice coach (Gemini Live) that follows the game, talks to your child, gives little
+challenges ("Can you do three big jumps?", "Carrot up high, reach up!") and listens when they talk.
+
+1. Get a Gemini API key at aistudio.google.com.
+2. On the start screen open **🎙 Gemini voice coach**, tick **Use the voice coach**, paste the key,
+   pick a voice. The key and name are saved on this phone only (never in this code).
+3. Tap Start and allow the microphone. A green **Coach** chip shows top left when it's connected.
+
+Privacy: your child's voice goes to Google Gemini. Body tracking stays on the phone; camera photos
+(1 per second) are only sent if you turn on **Let Gemini see camera** in ⚙.
+While the coach talks the mic is paused so the TV speaker doesn't echo back into it
+(turn on **Child can interrupt** in ⚙ if your setup has no echo).
+Model: `gemini-3.1-flash-live-preview` by default (changeable in ⚙); if it's not available to your
+key, the game picks a Live model your key can use.
+
 ## How it works
 - Body tracking: Google MediaPipe Pose Landmarker (lite), bundled in `lib/`
   (from `@mediapipe/tasks-vision` 0.10.14, Apache 2.0). Runs on the phone; no video leaves the device.
-- Everything else (graphics, sounds, voice) is in `index.html`.
+- Everything else (graphics, sounds, voice) is in `index.html`; the Gemini coach is `coach.js`,
+  using the official `@google/genai` SDK bundled as `lib/genai.min.mjs` (Apache 2.0).
+- `sw.js` caches the big files on the phone, so after the first visit the game starts instantly
+  and works offline (the coach still needs internet).
+- Body tracking runs once per camera frame, separately from drawing, at 960×540.
+  "Show body dots" in ⚙ also shows the frame rates.
