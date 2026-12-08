@@ -46,7 +46,9 @@ All characters are drawn in code (`characters.js`); add one by writing a `draw` 
 ## Setup
 1. Connect the phone to the TV (USB-C to HDMI adapter, or Screen Cast).
 2. Turn the phone sideways, prop it below the TV, keep it charging.
-3. Open the link in Chrome, choose **Back camera**, tap **Start**, allow the camera.
+3. Open the link in Chrome, choose **Back camera** (phone) or pick your webcam in **Camera**
+   (laptop; with **Automatic** a plugged-in USB webcam is preferred over the built-in one),
+   tap **Start**, allow the camera. You can switch cameras mid-game in ⚙.
 4. Stand 2–3 m back so you are visible head to toe.
 5. Tip: Chrome menu → **Add to Home screen** opens it full screen next time.
 

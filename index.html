@@ -63,6 +63,7 @@
     <button class="opt on" data-cam="environment">Back camera</button>
     <button class="opt" data-cam="user">Front camera</button>
   </div>
+  <div class="row" id="camRow" style="display:none"><label for="cam">Camera</label><select id="cam" style="font:inherit;font-size:16px;padding:8px 12px;border-radius:999px;border:0;max-width:70vw"></select></div>
   <details id="gem">
     <summary>🎙 Gemini voice coach (optional)</summary>
     <div class="row"><label><input type="checkbox" id="coach"> Use the voice coach</label></div>
@@ -80,6 +81,7 @@
 <div id="act"></div>
 <div id="book"></div>
 <div id="panel">
+  <label>Camera <select id="cam2" style="font:inherit;font-size:14px;padding:6px 8px;border-radius:8px;border:0;width:11em"></select></label>
   <label>Character <select id="char" style="font:inherit;font-size:14px;padding:6px 8px;border-radius:8px;border:0"></select></label>
   <label>Character jump height <input id="jh" type="range" min="0.2" max="0.7" step="0.05" value="0.5"></label>
   <label>Jump sensitivity <input id="jsens" type="range" min="0.06" max="0.3" step="0.02" value="0.14"></label>
@@ -119,7 +121,7 @@ const pick = a => a[Math.floor(Math.random()*a.length)];
 
 // ---------- settings (saved on this phone only) ----------
 const S = { jsens:0.14, ncar:3, voice:true, mirror:true, dbg:false, dim:0.55, name:"",
-            char:"bunny", jh:0.5, coach:false, gkey:"", gvoice:"Aoede", gmodel:DEFAULT_MODEL, gsee:false, gint:false, caps:true };
+            char:"bunny", jh:0.5, camId:"", coach:false, gkey:"", gvoice:"Aoede", gmodel:DEFAULT_MODEL, gsee:false, gint:false, caps:true };
 try { Object.assign(S, JSON.parse(localStorage.getItem("bunnySettings")||"{}")); } catch(e){}
 $("#jsens").value=S.jsens; $("#jh").value=S.jh; $("#ncar").value=S.ncar; $("#dim").value=S.dim; $("#name").value=S.name;
 $("#voice").checked=S.voice; $("#mirror").checked=S.mirror; $("#dots").checked=S.dbg;
@@ -279,17 +281,85 @@ function say(text, force=false){
 }
 const who = () => S.name ? S.name : "friend";
 
+// ---------- cameras ----------
+// On a phone, "back"/"front" picks the camera. On a laptop those mean nothing, so we list every
+// camera, remember the one chosen, and (until one is chosen) prefer a USB webcam over the built-in one.
+const camSels = [$("#cam"), $("#cam2")];
+async function listCams(){
+  try { return (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind==="videoinput"); } catch(e){ return []; }
+}
+const looksBuiltIn = c => /facetime|built-?in|integrated|internal|front|back|rear|virtual|obs|desk view/i.test(c.label||"");
+const looksPhone = c => /iphone|continuity|android|phone/i.test(c.label||"");
+async function fillCams(currentId){
+  const cams = await listCams();
+  for (const sel of camSels){
+    sel.textContent = "";
+    sel.add(new Option("Automatic", ""));
+    cams.forEach((c,i) => sel.add(new Option(c.label || `Camera ${i+1}`, c.deviceId)));   // labels set as text, never HTML
+    sel.value = cams.some(c => c.deviceId===S.camId) ? S.camId : "";
+    if (!sel.value && currentId && sel===$("#cam2")) sel.options[0].text = "Automatic (" + ((cams.find(c=>c.deviceId===currentId)||{}).label||"default") + ")";
+  }
+  $("#camRow").style.display = cams.length > 1 ? "flex" : "none";
+  return cams;
+}
+function videoWanted(id){
+  const v = { width:{ideal:960}, height:{ideal:540}, frameRate:{ideal:30} };   // plenty for body tracking, light for the device
+  if (id) v.deviceId = { exact:id }; else v.facingMode = facing;
+  return v;
+}
+// Swap only the picture; the microphone (used by the coach) keeps running.
+async function useCamera(id){
+  const fresh = await navigator.mediaDevices.getUserMedia({ video: videoWanted(id), audio:false });
+  const old = video.srcObject;
+  video.srcObject = new MediaStream(fresh.getVideoTracks());
+  await video.play();
+  if (old) old.getVideoTracks().forEach(t => t.stop());
+  return fresh.getVideoTracks()[0].getSettings().deviceId;
+}
+// With no camera chosen, switch to a plugged-in webcam if the default turned out to be the built-in one.
+async function preferWebcam(currentId){
+  if (S.camId) return currentId;
+  const cams = await listCams();
+  const cur = cams.find(c => c.deviceId===currentId);
+  const better = cams.find(c => c.label && !looksBuiltIn(c) && !looksPhone(c)) || cams.find(c => c.label && !looksBuiltIn(c));
+  if (better && better.deviceId!==currentId && (!cur || looksBuiltIn(cur))){
+    try { return await useCamera(better.deviceId); } catch(e){}
+  }
+  return currentId;
+}
+camSels.forEach(sel => sel.addEventListener("change", async e => {
+  e.stopPropagation();
+  S.camId = sel.value; save();
+  camSels.forEach(o => o.value = sel.value);
+  if (running){
+    try { const id = await useCamera(S.camId); if (!S.camId) await preferWebcam(id); }
+    catch(err){ statusEl.textContent = "That camera didn't start: " + err.message; }
+  }
+}));
+fillCams();
+if (navigator.mediaDevices && navigator.mediaDevices.addEventListener)
+  navigator.mediaDevices.addEventListener("devicechange", () => fillCams(video.srcObject && video.srcObject.getVideoTracks()[0]?.getSettings().deviceId));
+
 // ---------- start ----------
 goBtn.onclick = async () => {
   goBtn.disabled = true; statusEl.textContent = "Starting camera…";
   try { initAudio(); } catch(e){}
   try {
     const useCoach = S.coach && S.gkey;
-    // 960x540 is plenty for body tracking and much lighter for the phone than full HD.
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: useCoach ? { echoCancellation:true, noiseSuppression:true, autoGainControl:true } : false,
-      video:{ facingMode:facing, width:{ideal:960}, height:{ideal:540}, frameRate:{ideal:30} } });
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: useCoach ? { echoCancellation:true, noiseSuppression:true, autoGainControl:true } : false,
+        video: videoWanted(S.camId) });
+    } catch(err){
+      if (!S.camId) throw err;
+      S.camId = ""; save();                       // the saved camera is unplugged: fall back to any camera
+      stream = await navigator.mediaDevices.getUserMedia({ audio: useCoach ? { echoCancellation:true } : false, video: videoWanted("") });
+    }
     video.srcObject = stream; await video.play();
+    // now that the camera is allowed, the camera names are known: list them, and prefer a USB webcam
+    const camNow = await preferWebcam(stream.getVideoTracks()[0].getSettings().deviceId);
+    fillCams(camNow);
     if (useCoach){
       coach.start({ apiKey:S.gkey, model:S.gmodel, voice:S.gvoice, name:S.name, ac:AC, micStream:stream,
                     interruptible:S.gint, videoEl:video, sendVideo:S.gsee })
