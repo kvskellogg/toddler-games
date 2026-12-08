@@ -1,4 +1,4 @@
-# Bunny Hop 🐰🥕
+# Bunny Hop 🐰🥕 (and friends)
 
 A body-movement game for little kids that runs in the phone's web browser.
 The phone camera watches the players, and the phone screen is shown on the TV.
@@ -10,7 +10,23 @@ The phone camera watches the players, and the phone screen is shown on the TV.
 - **Grab the carrots** that pop up around you (with your hands, or your head when you jump)
   → the carrot flies to the bunny, it munches it, and the carrot counter goes up.
 - Fireworks every 10 jumps and every 5 carrots.
-- Up to 3 players, each with their own bunny (white, brown, grey) that follows them.
+- Up to 3 players, each with their own character that follows them.
+
+## Characters
+Pick one on the start screen or in ⚙, or just ask the voice coach ("Can you make me an elephant?").
+Counts stay the same when you switch.
+
+| Character | Catches |
+|---|---|
+| Bunny | carrots |
+| Elephant | coconuts |
+| Hanuman | the sun |
+| Krishna | butter pots (makhan) |
+| Ganesha | modaks |
+| Monkey | bananas |
+| Frog | flies |
+
+All characters are drawn in code (`characters.js`); add one by writing a `draw` and a `drawItem` function.
 - Type the player's name on the start screen and the bunny greets them by name
   (saved on the phone only, never in this code).
 
@@ -26,7 +42,9 @@ mirror, camera brightness, "show body dots" for checking the tracking, and reset
 
 ## Gemini voice coach (optional)
 A live voice coach (Gemini Live) that follows the game, talks to your child, gives little
-challenges ("Can you do three big jumps?", "Carrot up high, reach up!") and listens when they talk.
+challenges ("Can you do three big jumps?", "One up high, reach up!") and listens when they talk.
+Ask it to change the character ("make me Hanuman", "can you change it to Krishna?") and it does;
+it can also make treats rain down or set off fireworks as a reward.
 
 1. Get a Gemini API key at aistudio.google.com.
 2. On the start screen open **🎙 Gemini voice coach**, tick **Use the voice coach**, paste the key,

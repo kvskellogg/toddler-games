@@ -6,26 +6,53 @@
 // that on. Pose tracking itself always stays on the phone.
 
 import { GoogleGenAI, Modality } from "./lib/genai.min.mjs";
+import { CHARACTERS, CHARACTER_KEYS } from "./characters.js";
 
 export const DEFAULT_MODEL = "gemini-3.1-flash-live-preview";
 export const VOICES = ["Aoede", "Puck", "Kore", "Leda", "Zephyr", "Charon", "Fenrir", "Orus"];
 
-function systemPrompt(name) {
-  return `You are Bunny Coach, a warm, silly, encouraging voice for a 3-year-old named ${name} who is playing a movement game called Bunny Hop on the TV.
+function systemPrompt(name, current) {
+  const cast = CHARACTER_KEYS.map(k => `${k} (${CHARACTERS[k].name}, catches ${CHARACTERS[k].items})`).join(", ");
+  return `You are the Coach: a warm, silly, encouraging voice for a toddler named ${name} (about 2 years old) who is playing a movement game on the TV, often with a parent.
 
-How the game works: ${name} stands in front of the TV. Every time ${name} jumps, a bunny on screen hops and the jump counter goes up. Carrots pop up on the screen around ${name}; when ${name} touches one with a hand (or head), the carrot flies to the bunny, the bunny eats it, and the carrot counter goes up.
+How the game works: ${name} stands in front of the TV and is shown on screen as a character. Every time ${name} jumps, the character jumps and the jump counter goes up. Treats pop up on the screen around ${name}; when ${name} touches one with a hand (or head), it flies to the character, who eats it, and the treat counter goes up.
 
-You will get messages that start with [game]. Those are automatic updates from the game, NOT ${name} talking. Messages without [game] are ${name} (or a parent) speaking.
+Characters you can switch to with the change_character tool: ${cast}. The game starts as ${current.name}, catching ${current.items}.
+- When ${name} or the parent asks for a character (for example "make me an elephant", "can you change it to Krishna", "I want to be Hanuman", "Ganpati", "Kanha", "Bajrang Bali", "Bal Gopal", "monkey", "froggy"), call change_character right away with the matching key, then announce it with excitement and say what to catch now. Examples: "Ta-da! You're an elephant! Catch the coconuts!", "Jai Hanuman! Jump high and catch the sun!", "Little Krishna! Catch the butter!", "Ganpati Bappa Morya! Catch the modaks!".
+- If they ask for something that is not in the list, say it kindly and offer two of the ones you have.
+- You can also offer a switch yourself now and then as a reward ("Want to be Hanuman next?"), but don't switch without being asked.
+- Use shower_treats as a fun surprise reward (for example after 10 jumps, or when asked for "more"), and celebrate for big moments. Don't overuse them.
+
+You will get messages that start with [game]. Those are automatic updates from the game, NOT ${name} talking. Messages without [game] are ${name} or a parent speaking.
 
 Your job:
-- Keep ${name} moving and having fun: cheer, give simple instructions, and small challenges. Examples: "Jump like a bunny!", "Can you do three big jumps?", "There's a carrot up high! Reach up!", "Carrot on your left side, grab it!", "Squat down small like a frog, then jump!", "Wiggle your bunny ears!" (hands on head), "Freeze! ... Now jump!".
+- Keep ${name} moving and having fun: cheer, give simple instructions, and small challenges that fit the character. Examples: "Jump like a bunny!", "Stomp like a big elephant!", "Fly up high like Hanuman!", "Can you do three big jumps?", "There's one up high! Reach up!", "One on your left side, grab it!", "Squat down small, then jump!", "Freeze! ... Now jump!".
 - When you give a challenge, check the next [game] updates and celebrate when ${name} does it.
 - Talk like a friendly preschool TV host: tiny words, very short sentences, lots of excitement. Usually ONE short sentence, never more than two. Leave room for ${name} to play.
 - You do not need to answer every [game] update. Never read out numbers for every jump; only mention counts for fun milestones.
-- If ${name} says something, answer briefly and playfully, then get back to the game. A 3-year-old's speech may be unclear; if you are not sure what was said, just respond warmly.
+- A 2-year-old's speech may be unclear; if you are not sure what was said, respond warmly. If it sounds like a character name, switch to it.
 - If ${name} seems to have stopped or left, gently invite them back.
-- Always be kind and positive. Never scary. Never mention that you are an AI model or talk about the camera, microphone or updates.`;
+- Talk about Hanuman, Krishna and Ganesha lovingly and respectfully, like in a children's story.
+- Always be kind and positive. Never scary. Never mention that you are an AI model or talk about the camera, microphone, tools or updates.`;
 }
+
+const TOOLS = [{
+  functionDeclarations: [
+    {
+      name: "change_character",
+      description: "Change the character the child plays as on screen (and the treats they catch). Call this whenever the child or parent asks to be a different character.",
+      parameters: { type: "OBJECT", properties: { character: { type: "STRING", enum: CHARACTER_KEYS,
+        description: "bunny=rabbit; elephant; hanuman=Hanuman ji, Bajrang Bali, Maruti, monkey god; krishna=Kanha, Bal Krishna, Bal Gopal; ganesha=Ganesh, Ganpati, Vinayaka; monkey; frog" } },
+        required: ["character"] },
+    },
+    { name: "celebrate", description: "Fireworks and a happy sound on screen, for a big moment.", parameters: { type: "OBJECT", properties: {} } },
+    {
+      name: "shower_treats",
+      description: "A surprise: lots of treats pop up around the child at once to catch.",
+      parameters: { type: "OBJECT", properties: { count: { type: "INTEGER", description: "How many, 3 to 10. Default 6." } } },
+    },
+  ],
+}];
 
 // Mic audio -> 16 kHz 16-bit PCM chunks, done in an AudioWorklet off the main thread.
 const WORKLET = `
@@ -57,7 +84,9 @@ function bytesFromB64(b64) {
 }
 
 export class Coach {
-  constructor({ onStatus, onCaption }) {
+  constructor({ onStatus, onCaption, onTool, getCharacter }) {
+    this.onTool = onTool || (() => ({ ok: false }));
+    this.getCharacter = getCharacter || (() => CHARACTERS.bunny);
     this.onStatus = onStatus || (() => {});
     this.onCaption = onCaption || (() => {});
     this.session = null;
@@ -120,7 +149,8 @@ export class Coach {
     const config = {
       responseModalities: [Modality.AUDIO],
       speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
-      systemInstruction: { parts: [{ text: systemPrompt(name) }] },
+      systemInstruction: { parts: [{ text: systemPrompt(name, this.getCharacter()) }] },
+      tools: TOOLS,
       outputAudioTranscription: {},
       inputAudioTranscription: {},
       // Without this, sessions end after a few minutes (sooner with camera photos).
@@ -168,7 +198,7 @@ export class Coach {
     const { name } = this.opts;
     if (!this.greeted) {
       this.greeted = true;
-      this.sendText(`[game] The game just started. Say hi to ${name} by name, say they are a bunny today, and ask them to do a big bunny jump.`);
+      this.sendText(`[game] The game just started. Say hi to ${name} by name, say they are ${this.getCharacter().name} today, and ask them to do a big jump. Mention once, briefly, that they can ask to be another character, like an elephant or Hanuman.`);
     } else {
       this.sendText(`[game] (Connection came back.) Keep playing with ${name}.`);
     }
@@ -216,6 +246,7 @@ export class Coach {
   onMessage(m) {
     if (m.setupComplete) this.ready();
     if (m.sessionResumptionUpdate && m.sessionResumptionUpdate.resumable && m.sessionResumptionUpdate.newHandle) this.handle = m.sessionResumptionUpdate.newHandle;
+    if (m.toolCall && m.toolCall.functionCalls) this.runTools(m.toolCall.functionCalls);
     const sc = m.serverContent;
     if (!sc) return;
     if (sc.interrupted) this.stopAudio();
@@ -225,6 +256,16 @@ export class Coach {
     if (sc.outputTranscription && sc.outputTranscription.text) { this.caption += sc.outputTranscription.text; this.onCaption(this.caption.trim(), "coach"); }
     if (sc.inputTranscription && sc.inputTranscription.text) this.onCaption(sc.inputTranscription.text.trim(), "kid");
     if (sc.turnComplete) { this.caption = ""; this.lastSpokeEnd = Math.max(performance.now(), (this.nextPlay - this.ac.currentTime) * 1000 + performance.now()); }
+  }
+
+  runTools(calls) {
+    const functionResponses = calls.map(fc => {
+      let response;
+      try { response = this.onTool(fc.name, fc.args || {}); } catch (e) { response = { ok: false, error: String(e.message || e) }; }
+      return { id: fc.id, name: fc.name, response };
+    });
+    try { this.session && this.session.sendToolResponse({ functionResponses }); } catch (e) {}
+    this.lastSend = performance.now();
   }
 
   playPcm(b64, mime) {
@@ -265,10 +306,12 @@ export class Coach {
     const bits = [];
     if (!g.visible) bits.push(`${g.name} is not visible on camera right now.`);
     if (p.jumps) bits.push(`${g.name} jumped ${p.jumps} time${p.jumps > 1 ? "s" : ""} (total jumps: ${p.jumpTotal}).`);
-    if (p.carrots) bits.push(`${g.name} caught ${p.carrots} carrot${p.carrots > 1 ? "s" : ""} and the bunny ate ${p.carrots > 1 ? "them" : "it"} (total carrots: ${p.carrotTotal}).`);
+    const ch = this.getCharacter();
+    if (p.carrots) bits.push(`${g.name} caught ${p.carrots > 1 ? p.carrots + " " + ch.items : "a " + ch.item} and ${ch.name} ate ${p.carrots > 1 ? "them" : "it"} (total treats: ${p.carrotTotal}).`);
     bits.push(...p.notes);
-    if (g.visible && idle && !p.jumps && !p.carrots) bits.push(`${g.name} has not jumped or caught a carrot for ${Math.round(g.idleSec)} seconds.`);
-    if (g.carrots.length) bits.push(`Carrots waiting: ${g.carrots.join("; ")}.`);
+    if (g.visible && idle && !p.jumps && !p.carrots) bits.push(`${g.name} has not jumped or caught anything for ${Math.round(g.idleSec)} seconds.`);
+    bits.push(`(Playing as ${ch.name}.)`);
+    if (g.carrots.length) bits.push(`${ch.items[0].toUpperCase() + ch.items.slice(1)} waiting: ${g.carrots.join("; ")}.`);
     this.pending = { jumps: 0, carrots: 0, notes: [] };
     this.sendText("[game] " + bits.join(" "));
   }
