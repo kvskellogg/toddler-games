@@ -1,4 +1,4 @@
-# Rocket Launch 🚀
+# Bunny Hop 🐰🥕
 
 A body-movement game for little kids that runs in the phone's web browser.
 The phone camera watches the players, and the phone screen is shown on the TV.
@@ -6,10 +6,13 @@ The phone camera watches the players, and the phone screen is shown on the TV.
 **Play:** https://kvskellogg.github.io/toddler-games/
 
 ## How to play
-- Squat down → your rocket fills with fuel (it shakes and rumbles).
-- Stand up fast or jump → blast off! Fireworks, then a parachute landing.
-- Wave your arms → sparkles fly from your hands.
-- Up to 3 players, each with their own rocket that follows them.
+- **Jump** → your bunny hops too, and the jump counter goes up (the voice counts out loud).
+- **Grab the carrots** that pop up around you (with your hands, or your head when you jump)
+  → the carrot flies to the bunny, it munches it, and the carrot counter goes up.
+- Fireworks every 10 jumps and every 5 carrots.
+- Up to 3 players, each with their own bunny (white, brown, grey) that follows them.
+- Type the player's name on the start screen and the bunny greets them by name
+  (saved on the phone only, never in this code).
 
 ## Setup
 1. Connect the phone to the TV (USB-C to HDMI adapter, or Screen Cast).
@@ -18,8 +21,8 @@ The phone camera watches the players, and the phone screen is shown on the TV.
 4. Stand 2–3 m back so you are visible head to toe.
 5. Tip: Chrome menu → **Add to Home screen** opens it full screen next time.
 
-The ⚙ button (top right) has squat sensitivity, voice on/off, mirror,
-camera brightness and "show body dots" for checking the tracking.
+The ⚙ button (top right) has jump sensitivity, how many carrots at once, voice on/off,
+mirror, camera brightness, "show body dots" for checking the tracking, and reset counts.
 
 ## How it works
 - Body tracking: Google MediaPipe Pose Landmarker (lite), bundled in `lib/`

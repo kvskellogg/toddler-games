@@ -1,6 +1,6 @@
 {
-  "name": "Rocket Launch",
-  "short_name": "Rocket",
+  "name": "Bunny Hop",
+  "short_name": "Bunny Hop",
   "start_url": "./",
   "scope": "./",
   "display": "fullscreen",
