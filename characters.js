@@ -84,7 +84,70 @@ function elephantBody(o, skin, dark, ganesha) {
   }
 }
 function elephant(o) { elephantBody(o, "#9aa3b5", "#7d8598", false); }
-function ganesha(o) { elephantBody(o, "#f4a988", "#df8d6e", true); }
+// Baby Ganesha: standing up and dancing, big ears, curly hair, crown with a peacock feather.
+function ganesha(o) {
+  const S = "#f7e6d2", Sd = "#e9cfb4", gold = "#f5c518", ch = o.chew;
+  const sway = Math.sin(o.t * 3.2), step = Math.max(0, Math.sin(o.t * 3.2));
+  ctx.save(); ctx.rotate(sway * 0.05);
+  // tail with a little tuft
+  L([-20, -44, -38, -46, -42, -30], Sd, 4); C(-42, -28, 5, "#c0703a");
+  // back arm, waving down and out
+  L([-14, -80, -30, -78 + sway * 6, -36, -62 + sway * 6], S, 11);
+  R(-41, -68 + sway * 6, 10, 5, 2, gold); C(-37, -60 + sway * 6, 6.5, S);
+  // legs: one foot lifts while dancing
+  E(-10, -14 - step * 8, 10, 14, 0, S); E(13, -14, 10, 14, 0, S);
+  E(-8, -3 - step * 10, 12, 6, 0, Sd); E(16, -3, 12, 6, 0, Sd);
+  R(-18, -12 - step * 9, 16, 3, 1.5, gold); R(5, -10, 16, 3, 1.5, gold);   // anklets
+  // yellow dhoti
+  const dg = ctx.createLinearGradient(0, -56, 0, -18); dg.addColorStop(0, "#ffd84a"); dg.addColorStop(1, "#e8a200");
+  ctx.fillStyle = dg; ctx.beginPath();
+  ctx.moveTo(-27, -54); ctx.lineTo(28, -54); ctx.quadraticCurveTo(32, -30, 22, -20);
+  ctx.quadraticCurveTo(2, -14, -20, -20); ctx.quadraticCurveTo(-32, -30, -27, -54); ctx.fill();
+  L([-2, -50, 2, -36, -2, -22], "#c98a00", 2);                    // fold
+  R(-28, -57, 57, 6, 3, gold);                                    // waist band
+  // round tummy and chest
+  E(2, -70, 26, 22, 0, S);
+  E(8, -66, 13, 12, 0, "rgba(255,255,255,0.35)");
+  // gold necklace with a red jewel
+  ctx.strokeStyle = gold; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(4, -96, 18, Math.PI * 0.2, Math.PI * 0.8); ctx.stroke();
+  C(4, -78, 3.5, "#e3263b");
+  // front arm raised up, dancing
+  const up = o.munching ? 0 : sway * 6;
+  L([16, -84, 32, -92 - up, 38, -108 - up], S, 11);
+  R(32, -104 - up, 11, 5, 2, gold); C(40, -112 - up, 6.5, S);
+  // big ears (behind the head), orange like the picture
+  for (const [ex, ey, rot] of [[-20, -112, -0.35], [36, -116, 0.35]]) {
+    ctx.save(); ctx.translate(ex, ey); ctx.rotate(rot + Math.sin(o.t * 4) * 0.1);
+    E(0, 0, 15, 21, 0, "#f26b2c"); E(0, 1, 9, 14, 0, "#ff9a5a");
+    ctx.restore();
+  }
+  // head
+  C(8, -114, 29, S);
+  // curly black hair on top
+  for (let k = 0; k < 6; k++) C(-12 + k * 8, -138 + Math.abs(k - 2.5) * 1.6, 8, "#1b1b2a");
+  // golden crown and peacock feather
+  crown(8, -144, 30, 22);
+  L([8, -164, 4, -176, 0, -188], "#2e8b57", 2.5);
+  ctx.save(); ctx.translate(0, -188); ctx.rotate(-0.3 + Math.sin(o.t * 2) * 0.08);
+  E(0, 0, 8, 13, 0, "#1fa36b"); E(0, 1, 5, 8, 0, "#1d4fd8"); C(0, 2, 2.6, "#ffd23f");
+  ctx.restore();
+  // red Om tilak on the forehead
+  ctx.fillStyle = "#d8282f"; ctx.font = "bold 13px 'Noto Sans Devanagari', sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText("ॐ", 9, -126); ctx.textAlign = "start"; ctx.textBaseline = "alphabetic";
+  // eyes and rosy cheeks
+  eye(-1, -114, 4.2); eye(19, -114, 4.2);
+  C(-6, -102, 5 + ch * 2, "#ffb8c6"); C(26, -102, 5 + ch * 2, "#ffb8c6");
+  // one small tusk
+  E(17, -97, 2.5, 6, 0.4, "#fffaf0");
+  // trunk: curls out to the side, or up to the mouth while eating a modak
+  const trunk = o.munching ? [9, -106, 32, -106, 32, -86] : [9, -106, 10, -78, 32, -80];
+  const tx = trunk[4], ty = trunk[5];
+  L(trunk, "#d9b896", 14); C(tx + 3, ty - 4, 6.5, "#d9b896");      // soft outline
+  L(trunk, S, 11); C(tx + 3, ty - 4, 5, S);                        // trunk and curled tip
+  L(trunk, "#ff8fa8", 2.5);
+  mouth(2, -95, o, 5);
+  ctx.restore();
+}
 
 function monkeyBody(o, fur, face, hanuman) {
   const swing = Math.sin(o.t * 3) * 0.2;
