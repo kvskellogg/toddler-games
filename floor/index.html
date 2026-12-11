@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bubble Floor (test)</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:system-ui,-apple-system,sans-serif;color:#fff;user-select:none}
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
+  video{display:none}
+  #start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#0b1020;text-align:center;padding:20px;z-index:5}
+  #start h1{font-size:44px;margin:0}
+  #start p{max-width:620px;line-height:1.45;opacity:.85;margin:4px 0}
+  button,select{font-size:20px;padding:14px 22px;border-radius:14px;border:0;cursor:pointer}
+  button{background:#36c;color:#fff;font-weight:700;min-width:320px}
+  button.alt{background:#2a8f4a}
+  button:disabled{opacity:.5}
+  select{background:#223;color:#fff;max-width:420px}
+  #hud{position:fixed;left:12px;bottom:10px;font-size:14px;opacity:.6;z-index:3;pointer-events:none;text-shadow:0 1px 2px #000}
+  #count{position:fixed;right:24px;top:14px;font-size:64px;font-weight:800;z-index:3;pointer-events:none;text-shadow:0 0 18px #0af}
+  #msg{position:fixed;left:0;right:0;top:14px;text-align:center;font-size:26px;font-weight:700;z-index:3;pointer-events:none;text-shadow:0 2px 6px #000}
+</style>
+</head>
+<body>
+<div id="start">
+  <h1>🫧 Bubble Floor</h1>
+  <p>A quick test of the projector and webcam. Nothing to set up yet.</p>
+  <button id="b1">1 · Projector test (pop with the mouse)</button>
+  <button id="b2" class="alt" disabled>2 · Camera check (loading body tracker…)</button>
+  <label>Camera: <select id="cam"><option value="">Automatic</option></select></label>
+  <p style="font-size:15px;opacity:.65">Keys while playing: <b>F</b> full screen · <b>C</b> camera picture on/off · <b>M</b> mirror · <b>+/−</b> bubble size · <b>Esc</b> back to this menu</p>
+</div>
+<canvas id="cv"></canvas>
+<video id="v" playsinline muted></video>
+<div id="count"></div>
+<div id="msg"></div>
+<div id="hud"></div>
+
+<script type="module">
+import { FilesetResolver, PoseLandmarker } from "../lib/vision_bundle.mjs";
+
+const $ = s => document.querySelector(s);
+const cv = $("#cv"), ctx = cv.getContext("2d"), video = $("#v");
+const S = Object.assign({ camId:"", size:1, mirror:false, showCam:true }, JSON.parse(localStorage.getItem("floorSettings")||"{}"));
+const save = () => localStorage.setItem("floorSettings", JSON.stringify(S));
+
+let W, H, DPR;
+function resize(){ DPR = Math.min(devicePixelRatio||1, 1.5); W = innerWidth; H = innerHeight; cv.width = W*DPR; cv.height = H*DPR; ctx.setTransform(DPR,0,0,DPR,0,0); }
+addEventListener("resize", resize); resize();
+
+// ---------- sound ----------
+let AC = null;
+function pop(big){
+  if(!AC) return;
+  const t = AC.currentTime, o = AC.createOscillator(), g = AC.createGain();
+  o.type = "sine"; const f = 500 + Math.random()*500;
+  o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f*(big?3:2.2), t+0.08);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.5, t+0.01); g.gain.exponentialRampToValueAtTime(0.0001, t+0.15);
+  o.connect(g).connect(AC.destination); o.start(t); o.stop(t+0.2);
+}
+
+// ---------- bubbles ----------
+const COLORS = ["#ff4fa3","#ffd23f","#3fe0ff","#7dff5a","#b77bff","#ff8a3d"];
+let bubbles = [], bits = [], popped = 0, mode = null;
+const rnd = (a,b) => a + Math.random()*(b-a);
+const R = () => Math.min(W,H) * 0.085 * S.size;
+function addBubble(){
+  const r = R()*rnd(.85,1.2);
+  bubbles.push({ x:rnd(r, W-r), y:rnd(r+60, H-r), r, c:COLORS[Math.random()*COLORS.length|0],
+    vx:rnd(-20,20), vy:rnd(-20,20), ph:rnd(0,6), born:performance.now() });
+}
+function burst(b){
+  for(let i=0;i<18;i++){ const a = i/18*Math.PI*2, s = rnd(150,420);
+    bits.push({ x:b.x, y:b.y, vx:Math.cos(a)*s, vy:Math.sin(a)*s, life:1, c:b.c }); }
+  popped++; $("#count").textContent = "🫧 " + popped; pop(b.r > R()*1.1);
+}
+function tryPop(x, y){
+  for(let i=bubbles.length-1;i>=0;i--){
+    const b = bubbles[i];
+    if (performance.now()-b.born > 400 && Math.hypot(b.x-x, b.y-y) < b.r*1.1){ bubbles.splice(i,1); burst(b); return true; }
+  }
+  return false;
+}
+
+// mouse / touch = a "test foot"
+cv.addEventListener("pointerdown", e => tryPop(e.clientX, e.clientY));
+cv.addEventListener("pointermove", e => { if (e.buttons) tryPop(e.clientX, e.clientY); });
+
+// ---------- camera + body tracker ----------
+let landmarker = null, feet = [], lastVT = -1, seenAt = 0;
+(async () => {
+  try {
+    const files = await FilesetResolver.forVisionTasks(new URL("../lib/wasm", location.href).href);
+    const opts = d => ({ baseOptions:{ modelAssetPath:"../lib/pose_landmarker_lite.task", delegate:d },
+      runningMode:"VIDEO", numPoses:2, minPoseDetectionConfidence:0.4, minPosePresenceConfidence:0.4, minTrackingConfidence:0.4 });
+    try { landmarker = await PoseLandmarker.createFromOptions(files, opts("GPU")); }
+    catch(e){ landmarker = await PoseLandmarker.createFromOptions(files, opts("CPU")); }
+    $("#b2").disabled = false; $("#b2").textContent = "2 · Camera check (pop with your feet)";
+  } catch(e){ $("#b2").textContent = "Body tracker failed: " + e.message; }
+})();
+
+const looksBuiltIn = c => /facetime|built-?in|integrated|internal|front|back|rear|virtual|obs|desk view/i.test(c.label||"");
+async function cams(){ try { return (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind==="videoinput"); } catch(e){ return []; } }
+async function fillCams(){
+  const list = await cams(), sel = $("#cam");
+  sel.textContent = ""; sel.add(new Option("Automatic (prefers USB webcam)", ""));
+  list.forEach((c,i) => sel.add(new Option(c.label || `Camera ${i+1}`, c.deviceId)));
+  sel.value = list.some(c => c.deviceId===S.camId) ? S.camId : "";
+}
+$("#cam").onchange = e => { S.camId = e.target.value; save(); };
+fillCams();
+
+async function openCamera(){
+  if (video.srcObject) return;
+  const want = id => ({ audio:false, video:{ ...(id ? { deviceId:{ exact:id } } : {}), width:{ ideal:960 }, height:{ ideal:540 }, frameRate:{ ideal:30 } } });
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia(want(S.camId)); }
+  catch(e){ stream = await navigator.mediaDevices.getUserMedia(want("")); }
+  if (!S.camId){   // labels only appear after permission: now switch to a USB webcam if there is one
+    const list = await cams(), cur = stream.getVideoTracks()[0].getSettings().deviceId;
+    const usb = list.find(c => c.label && !looksBuiltIn(c));
+    if (usb && usb.deviceId !== cur && looksBuiltIn(list.find(c => c.deviceId===cur) || {label:"built-in"})){
+      try { const s2 = await navigator.mediaDevices.getUserMedia(want(usb.deviceId)); stream.getTracks().forEach(t => t.stop()); stream = s2; } catch(e){}
+    }
+  }
+  video.srcObject = stream; await video.play(); fillCams();
+}
+
+// map a camera point (0..1) to the screen, "cover" fit like the picture
+function toScreen(nx, ny){
+  const vw = video.videoWidth, vh = video.videoHeight, s = Math.max(W/vw, H/vh);
+  const dw = vw*s, dh = vh*s; let x = (W-dw)/2 + nx*dw; const y = (H-dh)/2 + ny*dh;
+  if (S.mirror) x = W - x;
+  return { x, y };
+}
+const FOOT = [27,28,29,30,31,32];   // ankles, heels, toes
+function detect(){
+  if (!landmarker || video.readyState < 2 || video.currentTime === lastVT) return;
+  lastVT = video.currentTime;
+  const res = landmarker.detectForVideo(video, performance.now());
+  feet = [];
+  for (const lm of res.landmarks || []){
+    // one point per foot: the middle of ankle/heel/toe
+    for (const side of [[27,29,31],[28,30,32]]){
+      const pts = side.map(i => lm[i]).filter(p => p && (p.visibility ?? 1) > 0.3);
+      if (!pts.length) continue;
+      feet.push(toScreen(pts.reduce((a,p)=>a+p.x,0)/pts.length, pts.reduce((a,p)=>a+p.y,0)/pts.length));
+    }
+  }
+  if (feet.length) seenAt = performance.now();
+}
+
+// ---------- drawing ----------
+function drawBubble(b, t){
+  const wob = 1 + Math.sin(t*3 + b.ph)*0.04, r = b.r*wob;
+  const g = ctx.createRadialGradient(b.x - r*.35, b.y - r*.35, r*.1, b.x, b.y, r);
+  g.addColorStop(0, "#ffffff"); g.addColorStop(.25, b.c); g.addColorStop(1, b.c + "55");
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(b.x, b.y, r, 0, Math.PI*2); ctx.fill();
+  ctx.lineWidth = 6; ctx.strokeStyle = b.c; ctx.stroke();
+}
+let last = performance.now();
+function loop(now){
+  const dt = Math.min(0.05, (now-last)/1000); last = now; const t = now/1000;
+  if (mode === "cam") detect();
+
+  ctx.fillStyle = "#000"; ctx.fillRect(0,0,W,H);
+  if (mode === "cam" && S.showCam && video.videoWidth){
+    const vw = video.videoWidth, vh = video.videoHeight, s = Math.max(W/vw, H/vh);
+    ctx.save(); ctx.globalAlpha = 0.6;
+    if (S.mirror){ ctx.translate(W,0); ctx.scale(-1,1); }
+    ctx.drawImage(video, (W-vw*s)/2, (H-vh*s)/2, vw*s, vh*s); ctx.restore();
+  }
+
+  while (bubbles.length < 5) addBubble();
+  for (const b of bubbles){
+    b.x += b.vx*dt; b.y += b.vy*dt;
+    if (b.x < b.r || b.x > W-b.r) b.vx *= -1;
+    if (b.y < b.r || b.y > H-b.r) b.vy *= -1;
+    drawBubble(b, t);
+  }
+  for (let i=bits.length-1;i>=0;i--){
+    const p = bits[i]; p.x += p.vx*dt; p.y += p.vy*dt; p.vx *= .93; p.vy *= .93; p.life -= dt*1.6;
+    if (p.life <= 0){ bits.splice(i,1); continue; }
+    ctx.globalAlpha = p.life; ctx.fillStyle = p.c; ctx.beginPath(); ctx.arc(p.x, p.y, 12*p.life+3, 0, Math.PI*2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  if (mode === "cam"){
+    for (const f of feet){
+      tryPop(f.x, f.y);
+      ctx.lineWidth = 6; ctx.strokeStyle = "#fff"; ctx.beginPath(); ctx.arc(f.x, f.y, 26, 0, Math.PI*2); ctx.stroke();
+    }
+    $("#msg").textContent = !video.videoWidth ? "Starting camera…" :
+      (now - seenAt < 1000 ? "" : "I can't see any feet. Step into the camera's view, head to toe.");
+    $("#hud").textContent = `camera ${video.videoWidth}×${video.videoHeight} · feet seen: ${feet.length} · C camera picture · M mirror · F full screen · Esc menu`;
+  } else {
+    $("#hud").textContent = `screen ${W}×${H} · click or drag to pop · +/− size · F full screen · Esc menu`;
+  }
+  requestAnimationFrame(loop);
+}
+
+async function go(m){
+  if (!AC) AC = new (window.AudioContext||window.webkitAudioContext)();
+  AC.resume();
+  mode = m; popped = 0; $("#count").textContent = "🫧 0"; bubbles = [];
+  $("#start").style.display = "none";
+  try { await document.documentElement.requestFullscreen(); } catch(e){}
+  if (m === "cam"){
+    try { await openCamera(); } catch(e){ $("#msg").textContent = "Camera blocked: " + e.message; }
+  }
+}
+$("#b1").onclick = () => go("mouse");
+$("#b2").onclick = () => go("cam");
+
+addEventListener("keydown", e => {
+  const k = e.key.toLowerCase();
+  if (k === "f"){ document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); }
+  if (k === "c"){ S.showCam = !S.showCam; save(); }
+  if (k === "m"){ S.mirror = !S.mirror; save(); }
+  if (k === "+" || k === "="){ S.size = Math.min(2, S.size + .15); save(); bubbles = []; }
+  if (k === "-"){ S.size = Math.max(.4, S.size - .15); save(); bubbles = []; }
+  if (k === "escape"){ mode = null; $("#start").style.display = ""; $("#msg").textContent = ""; }
+});
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

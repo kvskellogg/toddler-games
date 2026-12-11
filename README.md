@@ -82,3 +82,12 @@ key, the game picks a Live model your key can use.
   and works offline (the coach still needs internet).
 - Body tracking runs once per camera frame, separately from drawing, at 960×540.
   "Show body dots" in ⚙ also shows the frame rates.
+
+## 🫧 Bubble Floor (projector test) — `/floor/`
+
+https://kvskellogg.github.io/toddler-games/floor/
+
+A first, minimal test for a floor projector + USB webcam. Bubbles on a black screen.
+1. **Projector test**: pop bubbles with the mouse, to check the projector picture.
+2. **Camera check**: shows what the webcam sees with circles on the feet; feet pop bubbles in the camera picture.
+No floor calibration yet: that comes next. Keys: F full screen, C camera picture, M mirror, +/− bubble size, Esc menu.
